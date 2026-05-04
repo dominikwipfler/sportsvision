@@ -2,7 +2,7 @@
 name = "wels-ingestion"
 version = "0.1.0"
 description = "WELS Handball Analytics — Video ingestion and CV pipeline"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.14"
 dependencies = [
     "duckdb>=1.2",
     "lapx[cv]>=0.9.4",
@@ -19,24 +19,24 @@ cv = [
     "torch>=2.1,<2.11",
     "ultralytics>=8.1",
 ]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.9",
+]
 
 [tool.uv.sources]
 torch = [
-    { index = "pytorch-cu124", marker = "sys_platform != 'darwin'" }
+    { index = "pytorch-cu124", marker = "sys_platform == 'linux'" }
 ]
 torchvision = [
-    { index = "pytorch-cu124", marker = "sys_platform != 'darwin'" }
+    { index = "pytorch-cu124", marker = "sys_platform == 'linux'" }
 ]
 
 [[tool.uv.index]]
 name = "pytorch-cu124"
 url = "https://download.pytorch.org/whl/cu124"
 explicit = true
-dev = [
-    "pytest>=8.0",
-    "pytest-asyncio>=0.24",
-    "ruff>=0.9",
-]
 
 [project.scripts]
 wels-ingest = "ingestion.cli:main"

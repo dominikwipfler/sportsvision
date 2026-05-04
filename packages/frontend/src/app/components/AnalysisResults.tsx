@@ -60,6 +60,24 @@ interface AnalysisData {
   };
 }
 
+interface MatchStats {
+  total_frames: number;
+  fps: number;
+  duration_seconds: number;
+  players_detected: number;
+  ball_detection_rate: number;
+  player_detection_rate: number;
+  possession_a: number;
+  possession_b: number;
+  player_stats: Array<{
+    track_id: number;
+    team: string;
+    frame_count: number;
+    avg_confidence_pct: number;
+    distance_m: number;
+  }>;
+}
+
 interface AnalysisResultsProps {
   data: AnalysisData;
   videoName: string;
@@ -136,7 +154,7 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
   }
 
   // Convert file path to URL for video player
-  const videoUrl = `http://localhost:8000/api/v1/videos/${matchId}/output/video`;
+  const videoUrl = videoPath;
 
   console.log("DEBUG OutputVideoTab: videoPath =", videoPath, "status =", status);
 
@@ -156,15 +174,8 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
           src={videoPath}
           onError={(e) => {
             const target = e.target as HTMLVideoElement;
-            const error = target.error;
-            console.error("Video load error details:", {
-              error: error,
-              errorCode: error?.code,
-              errorMessage: error?.message,
-              networkState: target.networkState,
-              readyState: target.readyState,
-              src: target.src
-            });
+            console.error("Video load error:", target.error?.code, target.src);
+            setStatus('error');
           }}
           onLoadedMetadata={(e) => {
             const target = e.target as HTMLVideoElement;
@@ -183,6 +194,28 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
 }
 
 export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsProps) {
+  const [realStats, setRealStats] = useState<MatchStats | null>(null);
+
+  useEffect(() => {
+    if (!matchId) return;
+    fetch(`${BACKEND_URL}/api/v1/matches/${matchId}/stats`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d) setRealStats(d); })
+      .catch(() => {});
+  }, [matchId]);
+
+  // Merge: real data overrides mock where available
+  const hasPossession = realStats ? (realStats.possession_a + realStats.possession_b) > 0 : false;
+  const display = {
+    framesExtracted: realStats?.total_frames ?? data.framesExtracted,
+    duration:        realStats?.duration_seconds ?? data.duration,
+    playersDetected: realStats?.players_detected ?? data.playersDetected,
+    ballDetectionRate: realStats?.ball_detection_rate ?? data.ballDetectionRate,
+    possessionA: hasPossession ? realStats!.possession_a : data.possession.teamA,
+    possessionB: hasPossession ? realStats!.possession_b : data.possession.teamB,
+    playerDetectionRate: realStats?.player_detection_rate ?? data.qualityMetrics.playerDetectionRate,
+  };
+
   const shotAccuracy = ((data.successfulShots / data.totalShots) * 100).toFixed(1);
 
   const containerVariants = {
@@ -220,7 +253,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
         </div>
         <Badge variant="outline" className="text-lg bg-white text-blue-900 border-0 px-4 py-2">
           <Clock className="w-4 h-4 mr-2" />
-          {Math.floor(data.duration / 60)}:{(data.duration % 60).toString().padStart(2, '0')} Min
+          {Math.floor(display.duration / 60)}:{(display.duration % 60).toString().padStart(2, '0')} Min
         </Badge>
       </motion.div>
 
@@ -237,7 +270,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
               </div>
               <div>
                 <p className="text-sm text-gray-600 font-medium">Frames extrahiert</p>
-                <p className="text-3xl font-bold text-sky-600">{data.framesExtracted.toLocaleString()}</p>
+                <p className="text-3xl font-bold text-sky-600">{display.framesExtracted.toLocaleString()}</p>
               </div>
             </div>
           </Card>
@@ -251,7 +284,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
               </div>
               <div>
                 <p className="text-sm text-gray-600 font-medium">Spieler erkannt</p>
-                <p className="text-3xl font-bold text-blue-700">{data.playersDetected}</p>
+                <p className="text-3xl font-bold text-blue-700">{display.playersDetected}</p>
               </div>
             </div>
           </Card>
@@ -265,7 +298,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
               </div>
               <div>
                 <p className="text-sm text-gray-600 font-medium">Ball-Detektion</p>
-                <p className="text-3xl font-bold text-orange-600">{data.ballDetectionRate}%</p>
+                <p className="text-3xl font-bold text-orange-600">{display.ballDetectionRate}%</p>
               </div>
             </div>
           </Card>
@@ -317,24 +350,24 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
             <div>
               <div className="flex justify-between mb-2">
                 <span className="font-semibold text-red-600">Team A</span>
-                <span className="font-bold text-red-600">{data.possession.teamA}%</span>
+                <span className="font-bold text-red-600">{display.possessionA}%</span>
               </div>
               <div className="h-6 bg-gray-200 rounded-full overflow-hidden">
-                <div 
+                <div
                   className="h-full bg-gradient-to-r from-red-500 to-red-600 rounded-full"
-                  style={{ width: `${data.possession.teamA}%` }}
+                  style={{ width: `${display.possessionA}%` }}
                 ></div>
               </div>
             </div>
             <div>
               <div className="flex justify-between mb-2">
                 <span className="font-semibold text-blue-600">Team B</span>
-                <span className="font-bold text-blue-600">{data.possession.teamB}%</span>
+                <span className="font-bold text-blue-600">{display.possessionB}%</span>
               </div>
               <div className="h-6 bg-gray-200 rounded-full overflow-hidden">
-                <div 
+                <div
                   className="h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full"
-                  style={{ width: `${data.possession.teamB}%` }}
+                  style={{ width: `${display.possessionB}%` }}
                 ></div>
               </div>
             </div>
@@ -390,7 +423,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   <motion.div
                     className="p-6 rounded-xl border-2 bg-gradient-to-br from-green-50 to-white"
                     style={{
-                      borderColor: data.qualityMetrics.playerDetectionRate >= 80 ? 'rgb(34 197 94)' : 'rgb(239 68 68)'
+                      borderColor: display.playerDetectionRate >= 80 ? 'rgb(34 197 94)' : 'rgb(239 68 68)'
                     }}
                     initial={{ opacity: 0, scale: 0.9 }}
                     animate={{ opacity: 1, scale: 1 }}
@@ -401,7 +434,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                         <h4 className="font-bold text-lg mb-1">Spielererkennung</h4>
                         <p className="text-sm text-gray-600">Anforderung 3.1: ≥ 80%</p>
                       </div>
-                      {data.qualityMetrics.playerDetectionRate >= 80 ? (
+                      {display.playerDetectionRate >= 80 ? (
                         <CheckCircle2 className="w-8 h-8 text-green-600" />
                       ) : (
                         <div className="w-8 h-8 text-red-600 font-bold text-2xl">⚠</div>
@@ -410,14 +443,14 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     <div className="mb-3">
                       <div className="flex justify-between mb-1">
                         <span className="text-sm font-medium">Erkennungsrate:</span>
-                        <span className="font-bold">{data.qualityMetrics.playerDetectionRate}%</span>
+                        <span className="font-bold">{display.playerDetectionRate}%</span>
                       </div>
                       <div className="h-4 bg-gray-200 rounded-full overflow-hidden">
                         <div
                           className="h-full rounded-full transition-all"
                           style={{
-                            width: `${data.qualityMetrics.playerDetectionRate}%`,
-                            background: data.qualityMetrics.playerDetectionRate >= 80
+                            width: `${display.playerDetectionRate}%`,
+                            background: display.playerDetectionRate >= 80
                               ? 'linear-gradient(to right, rgb(34 197 94), rgb(22 163 74))'
                               : 'linear-gradient(to right, rgb(239 68 68), rgb(220 38 38))'
                           }}
@@ -427,8 +460,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     <p className="text-xs text-gray-600 mt-2">
                       Anteil der erkannten Spieler mit stabiler Bounding-Box über die gesamte Sequenz
                     </p>
-                    <Badge className={data.qualityMetrics.playerDetectionRate >= 80 ? 'bg-green-600 mt-3' : 'bg-red-600 mt-3'}>
-                      {data.qualityMetrics.playerDetectionRate >= 80 ? '✓ Erfüllt' : '✗ Nicht erfüllt'}
+                    <Badge className={display.playerDetectionRate >= 80 ? 'bg-green-600 mt-3' : 'bg-red-600 mt-3'}>
+                      {display.playerDetectionRate >= 80 ? '✓ Erfüllt' : '✗ Nicht erfüllt'}
                     </Badge>
                   </motion.div>
 
@@ -563,7 +596,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                 <motion.div
                   className="mt-8 p-6 rounded-xl border-2 bg-gradient-to-r from-green-50 to-blue-50"
                   style={{
-                    borderColor: data.qualityMetrics.playerDetectionRate >= 80 &&
+                    borderColor: display.playerDetectionRate >= 80 &&
                                  data.qualityMetrics.teamClassificationAccuracy >= 85 &&
                                  data.qualityMetrics.formationAccuracy >= 75
                       ? 'rgb(34 197 94)'
@@ -577,7 +610,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     <div>
                       <h4 className="text-xl font-bold mb-2">Gesamtbewertung</h4>
                       <p className="text-gray-600">
-                        {data.qualityMetrics.playerDetectionRate >= 80 &&
+                        {display.playerDetectionRate >= 80 &&
                          data.qualityMetrics.teamClassificationAccuracy >= 85 &&
                          data.qualityMetrics.formationAccuracy >= 75
                           ? 'Alle Mindestanforderungen aus dem Abnahmekatalog erfüllt'
@@ -586,20 +619,20 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     </div>
                     <div className="text-right">
                       <div className="text-4xl font-bold text-green-600 mb-1">
-                        {data.qualityMetrics.playerDetectionRate >= 80 &&
+                        {display.playerDetectionRate >= 80 &&
                          data.qualityMetrics.teamClassificationAccuracy >= 85 &&
                          data.qualityMetrics.formationAccuracy >= 75
                           ? '✓'
                           : '⚠'}
                       </div>
                       <Badge className={
-                        data.qualityMetrics.playerDetectionRate >= 80 &&
+                        display.playerDetectionRate >= 80 &&
                         data.qualityMetrics.teamClassificationAccuracy >= 85 &&
                         data.qualityMetrics.formationAccuracy >= 75
                           ? 'bg-green-600'
                           : 'bg-yellow-600'
                       }>
-                        {data.qualityMetrics.playerDetectionRate >= 80 &&
+                        {display.playerDetectionRate >= 80 &&
                          data.qualityMetrics.teamClassificationAccuracy >= 85 &&
                          data.qualityMetrics.formationAccuracy >= 75
                           ? 'Abnahmebereit'
@@ -788,47 +821,82 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
               <div className="p-8">
                 <h3 className="text-2xl font-bold mb-6 flex items-center gap-2">
                   <Zap className="w-6 h-6 text-sky-600" />
-                  Top Spieler
+                  {realStats?.player_stats.length ? 'Spieler-Tracking' : 'Top Spieler'}
                 </h3>
                 <div className="overflow-x-auto">
-                  <table className="w-full">
-                    <thead>
-                      <tr className="border-b-2 border-sky-200 bg-sky-50">
-                        <th className="text-left py-4 px-4 font-bold">Spieler</th>
-                        <th className="text-center py-4 px-4 font-bold">Team</th>
-                        <th className="text-center py-4 px-4 font-bold">Würfe</th>
-                        <th className="text-center py-4 px-4 font-bold">Tore</th>
-                        <th className="text-center py-4 px-4 font-bold">Assists</th>
-                        <th className="text-center py-4 px-4 font-bold">Distanz (m)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.playerStats.map((player, index) => (
-                        <motion.tr 
-                          key={player.id} 
-                          className="border-b hover:bg-sky-50 transition-colors"
-                          initial={{ opacity: 0, x: -20 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          transition={{ delay: index * 0.1 }}
-                        >
-                          <td className="py-4 px-4 font-semibold">{player.name}</td>
-                          <td className="text-center py-4 px-4">
-                            <Badge className={player.team === 'A' ? 'bg-red-500' : 'bg-blue-500'}>
-                              Team {player.team}
-                            </Badge>
-                          </td>
-                          <td className="text-center py-4 px-4">{player.shots}</td>
-                          <td className="text-center py-4 px-4">
-                            <span className="bg-green-100 text-green-700 px-3 py-1 rounded-full font-medium">
-                              {player.goals}
-                            </span>
-                          </td>
-                          <td className="text-center py-4 px-4">{player.assists}</td>
-                          <td className="text-center py-4 px-4">{player.distance.toFixed(0)}</td>
-                        </motion.tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  {realStats && realStats.player_stats.length > 0 ? (
+                    <table className="w-full">
+                      <thead>
+                        <tr className="border-b-2 border-sky-200 bg-sky-50">
+                          <th className="text-left py-4 px-4 font-bold">Track-ID</th>
+                          <th className="text-center py-4 px-4 font-bold">Team</th>
+                          <th className="text-center py-4 px-4 font-bold">Frames sichtbar</th>
+                          <th className="text-center py-4 px-4 font-bold">Ø Konfidenz</th>
+                          <th className="text-center py-4 px-4 font-bold">Distanz (m)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {realStats.player_stats.map((player, index) => (
+                          <motion.tr
+                            key={player.track_id}
+                            className="border-b hover:bg-sky-50 transition-colors"
+                            initial={{ opacity: 0, x: -20 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            transition={{ delay: index * 0.05 }}
+                          >
+                            <td className="py-4 px-4 font-semibold">#{player.track_id}</td>
+                            <td className="text-center py-4 px-4">
+                              <Badge className={player.team === 'A' ? 'bg-red-500' : player.team === 'B' ? 'bg-blue-500' : 'bg-gray-500'}>
+                                {player.team ? `Team ${player.team}` : '—'}
+                              </Badge>
+                            </td>
+                            <td className="text-center py-4 px-4">{player.frame_count.toLocaleString()}</td>
+                            <td className="text-center py-4 px-4">{player.avg_confidence_pct.toFixed(1)}%</td>
+                            <td className="text-center py-4 px-4">{player.distance_m.toFixed(1)}</td>
+                          </motion.tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <table className="w-full">
+                      <thead>
+                        <tr className="border-b-2 border-sky-200 bg-sky-50">
+                          <th className="text-left py-4 px-4 font-bold">Spieler</th>
+                          <th className="text-center py-4 px-4 font-bold">Team</th>
+                          <th className="text-center py-4 px-4 font-bold">Würfe</th>
+                          <th className="text-center py-4 px-4 font-bold">Tore</th>
+                          <th className="text-center py-4 px-4 font-bold">Assists</th>
+                          <th className="text-center py-4 px-4 font-bold">Distanz (m)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.playerStats.map((player, index) => (
+                          <motion.tr
+                            key={player.id}
+                            className="border-b hover:bg-sky-50 transition-colors"
+                            initial={{ opacity: 0, x: -20 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            transition={{ delay: index * 0.1 }}
+                          >
+                            <td className="py-4 px-4 font-semibold">{player.name}</td>
+                            <td className="text-center py-4 px-4">
+                              <Badge className={player.team === 'A' ? 'bg-red-500' : 'bg-blue-500'}>
+                                Team {player.team}
+                              </Badge>
+                            </td>
+                            <td className="text-center py-4 px-4">{player.shots}</td>
+                            <td className="text-center py-4 px-4">
+                              <span className="bg-green-100 text-green-700 px-3 py-1 rounded-full font-medium">
+                                {player.goals}
+                              </span>
+                            </td>
+                            <td className="text-center py-4 px-4">{player.assists}</td>
+                            <td className="text-center py-4 px-4">{player.distance.toFixed(0)}</td>
+                          </motion.tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
               </div>
             </Card>

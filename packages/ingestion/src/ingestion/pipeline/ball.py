@@ -5,26 +5,29 @@ Port target: CV-POC-Wels/pipeline/detector.py
 Key decisions made vs. POC:
   - Separate class from PersonDetector so both can be developed independently
   - Returns a single Detection (the highest-confidence ball) or None
-  - Supports two model modes:
-      Generic YOLO (COCO) — uses class 32 (sports ball)
-      Custom ball model   — single-class model, uses class 0
+  - Uses custom single-class ball model (class 0) with max_det=1
 """
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
-from ingestion.types import Detection
+from ingestion.types import BoundingBox, Detection
 
 try:
     import ultralytics as _ultralytics  # noqa: F401
+
     AVAILABLE: bool = True
 except ImportError:
     AVAILABLE = False
 
 
 class BallDetector:
-    """YOLO-based handball detector."""
+    """YOLO-based handball detector using a custom single-class ball model."""
+
+    _model: Any  # ultralytics.YOLO — imported lazily to respect AVAILABLE guard
 
     def __init__(
         self,
@@ -32,12 +35,11 @@ class BallDetector:
         confidence: float,
         device: str,
     ) -> None:
-        # TODO: port from CV-POC-Wels/pipeline/detector.py
-        #   - load YOLO model at model_path
-        #   - if custom single-class ball model: target class 0
-        #   - if generic COCO model: target class 32 (sports ball)
-        #   - store confidence threshold and device
-        raise NotImplementedError
+        import ultralytics
+
+        self._model = ultralytics.YOLO(model_path)
+        self._confidence = confidence
+        self._device = device
 
     def detect(self, frame: np.ndarray) -> Detection | None:  # type: ignore[type-arg]
         """
@@ -45,9 +47,24 @@ class BallDetector:
 
         Returns None if no ball is visible above the confidence threshold.
         track_id is set to -1 (ball tracking is not required for analytics).
+        max_det=1: assume at most one ball per frame.
         """
-        # TODO: port from CV-POC-Wels/pipeline/detector.py — detect_and_track (balls branch)
-        #   1. Run YOLO on frame (no tracker needed for ball)
-        #   2. Filter to ball class, take highest-confidence detection
-        #   3. Return Detection or None
-        raise NotImplementedError
+        results = self._model.predict(
+            frame,
+            conf=self._confidence,
+            max_det=1,
+            device=self._device,
+            verbose=False,
+        )
+        for r in results:
+            if r.boxes is None or len(r.boxes) == 0:
+                continue
+            box = r.boxes[0]
+            xyxy = box.xyxy[0].cpu().numpy().astype(int)
+            x1, y1, x2, y2 = int(xyxy[0]), int(xyxy[1]), int(xyxy[2]), int(xyxy[3])
+            return Detection(
+                track_id=-1,
+                bbox=BoundingBox(x1, y1, x2, y2),
+                confidence=float(box.conf[0]),
+            )
+        return None

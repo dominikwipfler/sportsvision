@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(head *)",
+      "Bash(uv run *)",
+      "PowerShell(Copy-Item *)",
+      "Bash(ruff format *)"
+    ]
+  }
+}

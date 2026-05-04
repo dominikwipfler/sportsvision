@@ -11,12 +11,12 @@ class IngestionSettings(BaseSettings):
     model_config = {"env_prefix": "WELS_"}
 
     # Model identifiers — resolved against models_dir if not absolute paths
-    detection_model: str = "yolo26m.pt"
-    ball_model: str = "yolo11m.pt"  # generic COCO model (class 32) or a custom ball model
+    detection_model: str = "yolo11m.pt"
+    ball_model: str = "ball_detection.pt"  # custom single-class handball ball model
 
     # Detection thresholds
     detection_confidence: float = 0.3
-    ball_confidence: float = 0.25
+    ball_confidence: float = 0.15
     max_persons: int = 20
     n_teams: int = 2
 
