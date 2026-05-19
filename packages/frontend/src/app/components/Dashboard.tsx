@@ -191,11 +191,15 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
   const [sortBy, setSortBy] = useState<'date' | 'name'>('date');
 
   const totalAnalyses = matches.length;
-  const totalVideoMinutes = matches.reduce((acc, m) => {
-    const [min, sec] = m.duration.split(':').map(Number);
-    return acc + min + (sec / 60);
-  }, 0);
-  const lastAnalysisDate = matches.length > 0 ? matches[0].date : '';
+  const totalVideoMinutes = matches
+    .filter(m => m.status === 'done' && m.duration.includes(':'))
+    .reduce((acc, m) => {
+      const [min, sec] = m.duration.split(':').map(s => parseInt(s, 10));
+      return acc + (isNaN(min) ? 0 : min) + (isNaN(sec) ? 0 : sec / 60);
+    }, 0);
+  const lastAnalysisDate = matches
+    .filter(m => m.status === 'done' && !!m.date)
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0]?.date ?? null;
 
   const filteredMatches = useMemo(() => {
     const filtered = matches.filter(match =>
@@ -276,7 +280,7 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm text-gray-600 mb-1">Letzte Analyse</p>
-              <p className="text-lg font-bold text-gray-900">{new Date(lastAnalysisDate).toLocaleDateString('de-DE', { day: '2-digit', month: 'short' })}</p>
+              <p className="text-lg font-bold text-gray-900">{lastAnalysisDate ? new Date(lastAnalysisDate).toLocaleDateString('de-DE', { day: '2-digit', month: 'short' }) : '–'}</p>
             </div>
             <Calendar className="w-12 h-12 text-orange-500 opacity-20" />
           </div>
