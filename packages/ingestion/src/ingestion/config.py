@@ -11,12 +11,15 @@ class IngestionSettings(BaseSettings):
     model_config = {"env_prefix": "WELS_"}
 
     # Model identifiers — resolved against models_dir if not absolute paths
-    detection_model: str = "yolo11m.pt"
+    detection_model: str = "ingestion/player_detection.pt"
     ball_model: str = "ball_detection.pt"  # custom single-class handball ball model
+    court_model: str = "ingestion/court_detection.pt"  # YOLO-Pose court keypoint model
 
     # Detection thresholds
     detection_confidence: float = 0.3
     ball_confidence: float = 0.15
+    court_confidence: float = 0.25  # keypoint visibility threshold for court detection
+    min_court_keypoints: int = 4  # minimum keypoints needed for homography estimation
     max_persons: int = 20
     n_teams: int = 2
 

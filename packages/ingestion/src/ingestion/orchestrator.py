@@ -30,10 +30,13 @@ from ingestion.config import IngestionSettings
 from ingestion.pipeline import ball as _ball_mod
 from ingestion.pipeline import court as _court_mod
 from ingestion.pipeline import detection as _det_mod
+from ingestion.pipeline import pose as _pose_mod
 from ingestion.pipeline import team as _team_mod
 from ingestion.pipeline.ball import BallDetector
 from ingestion.pipeline.court import CourtMapper
+from ingestion.pipeline.court_reference import COURT_REFERENCE
 from ingestion.pipeline.detection import PersonDetector
+from ingestion.pipeline.pose import PoseDetector
 from ingestion.pipeline.team import TeamClassifier
 from ingestion.storage.schema import connect
 from ingestion.storage.writer import FrameWriter
@@ -88,12 +91,41 @@ class IngestionOrchestrator:
             except Exception as exc:
                 logger.warning("TeamClassifier: unavailable (%s) — team stage skipped", exc)
 
+        # --- Court keypoint detection (YOLO-Pose) ---
+        self._pose_detector: PoseDetector | None = None
+        if _pose_mod.AVAILABLE:
+            try:
+                _court_model_path = settings.models_dir / settings.court_model
+                self._pose_detector = PoseDetector(
+                    model_path=str(_court_model_path),
+                    confidence=settings.court_confidence,
+                    device=settings.device,
+                    imgsz=settings.detection_imgsz,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "PoseDetector: unavailable (%s) — court keypoint detection skipped", exc
+                )
+        else:
+            logger.info(
+                "PoseDetector: ultralytics not installed — court keypoint detection skipped"
+            )
+
+        # --- Court mapper ---
+        # If a static calibration file is provided, use it.
+        # Otherwise the orchestrator estimates homography per frame using PoseDetector.
         self._court: CourtMapper | None = None
+        self._court_is_static: bool = False
         if settings.calibration_path is not None and _court_mod.AVAILABLE:
             try:
                 self._court = CourtMapper.from_file(settings.calibration_path)
-            except NotImplementedError:
-                logger.warning("CourtMapper: not yet ported — court stage skipped")
+                self._court_is_static = True
+            except (NotImplementedError, ValueError) as exc:
+                logger.warning(
+                    "CourtMapper.from_file: failed (%s) — will try per-frame detection", exc
+                )
+
+        self._min_court_keypoints: int = settings.min_court_keypoints
 
     def run(
         self,
@@ -178,6 +210,16 @@ class IngestionOrchestrator:
 
     def _process_frame(self, frame: object, frame_id: int, timestamp_s: float) -> FrameState:
         assert isinstance(frame, np.ndarray)
+
+        # --- Per-frame court mapping via PoseDetector ---
+        if not self._court_is_static and self._pose_detector is not None:
+            with contextlib.suppress(NotImplementedError):
+                keypoints = self._pose_detector.detect(frame)
+                valid_count = sum(1 for p in keypoints if p is not None)
+                if valid_count >= self._min_court_keypoints:
+                    mapper = CourtMapper.from_keypoints(keypoints, COURT_REFERENCE)
+                    if mapper is not None:
+                        self._court = mapper
 
         players_raw: list[Detection] = []
         if self._person_detector is not None:
