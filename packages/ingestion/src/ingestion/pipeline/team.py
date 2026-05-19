@@ -39,6 +39,7 @@ import numpy as np
 
 from ingestion.pipeline.clustering import ClusteringEngine, ClusterResult
 from ingestion.pipeline.feature_extractor import FeatureExtractor
+from ingestion.pipeline.utils.color_correction import apply_clahe, correct_white_balance
 from ingestion.types import BoundingBox
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,7 @@ class TeamClassifier:
 
         Call for every player detection during the warm-up phase.
         """
+        frame = _preprocess(frame)
         h, w = frame.shape[:2]
         feat = self._extractor.extract(
             frame,
@@ -136,6 +138,7 @@ class TeamClassifier:
         if not self._fitted or self._color_centroids is None:
             return _UNKNOWN
 
+        frame = _preprocess(frame)
         h, w = frame.shape[:2]
         feat = self._extractor.extract(
             frame,
@@ -155,3 +158,9 @@ class TeamClassifier:
         nearest_lbl = self._centroid_labels[int(np.argmin(dists))]
 
         return self._label_to_team.get(nearest_lbl, _UNKNOWN)
+
+
+def _preprocess(frame: np.ndarray) -> np.ndarray:
+    """Gray-World white balance + CLAHE — same corrections as CV-POC-HDBScan."""
+    frame = correct_white_balance(frame)
+    return apply_clahe(frame)
