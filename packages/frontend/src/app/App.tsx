@@ -161,18 +161,23 @@ function App() {
   useEffect(() => {
     if (state !== 'processing' || !matchId) return;
 
+    let cancelled = false;
+
     const checkProcessingStatus = async () => {
+      if (cancelled) return;
       try {
         const response = await fetch(`${import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000'}/api/v1/videos/${matchId}/output`);
         const data = await response.json();
-        
+        if (cancelled) return;
+
         if (data.status === 'ready') {
           setProgress(100);
           setCurrentStep('Verarbeitung abgeschlossen!');
-          
           setTimeout(() => {
-            setAnalysisData(generateMockAnalysis());
-            setState('results');
+            if (!cancelled) {
+              setAnalysisData(generateMockAnalysis());
+              setState('results');
+            }
           }, 500);
         } else if (data.status === 'failed') {
           setCurrentStep('Verarbeitung fehlgeschlagen.');
@@ -182,13 +187,13 @@ function App() {
           setProgress((prev) => Math.min(prev + Math.random() * 3 + 1, 95));
         }
       } catch (error) {
-        console.error('Error checking processing status:', error);
+        if (!cancelled) console.error('Error checking processing status:', error);
       }
     };
 
     const interval = setInterval(checkProcessingStatus, 10000);
     checkProcessingStatus();
-    return () => clearInterval(interval);
+    return () => { cancelled = true; clearInterval(interval); };
   }, [state, matchId]);
 
   const handleReset = () => {

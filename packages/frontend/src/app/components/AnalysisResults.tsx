@@ -202,31 +202,35 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
       return;
     }
 
+    let cancelled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
     const checkVideo = async () => {
-      setStatus('loading');
+      if (cancelled) return;
       try {
         const response = await fetch(`${BACKEND_URL}/api/v1/videos/${matchId}/output`);
         const result = await response.json();
-        console.log("DEBUG: /output response:", result);
-        
+        if (cancelled) return;
+
         if (result.status === 'ready') {
-          // Use the streaming endpoint URL instead of local file path
-          const url = `${BACKEND_URL}/api/v1/videos/${matchId}/output/video`;
-          console.log("DEBUG: Setting videoPath to:", url);
-          setVideoPath(url);
+          setVideoPath(`${BACKEND_URL}/api/v1/videos/${matchId}/output/video`);
           setStatus('ready');
         } else {
           setStatus('processing');
-          // Poll every 5 seconds
-          setTimeout(checkVideo, 5000);
+          timeoutId = setTimeout(checkVideo, 5000);
         }
-      } catch (err) {
-        console.error("DEBUG: Error checking video:", err);
-        setStatus('error');
+      } catch {
+        if (!cancelled) setStatus('error');
       }
     };
 
+    setStatus('loading');
     checkVideo();
+
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    };
   }, [matchId]);
 
   if (status === 'loading' || status === 'processing') {
@@ -307,7 +311,9 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
 
   useEffect(() => {
     if (!matchId) return;
-    fetchMatchStats(matchId).then(d => { if (d) setRealStats(d); }).catch(() => {});
+    let cancelled = false;
+    fetchMatchStats(matchId).then(d => { if (!cancelled && d) setRealStats(d); }).catch(() => {});
+    return () => { cancelled = true; };
   }, [matchId]);
 
   const saveName = (val: string) => {
