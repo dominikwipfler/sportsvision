@@ -19,3 +19,6 @@ class MatchMeta(BaseModel):
     date: str | None = None
     duration: str | None = None
     ingested_at: str | None = None
+    display_name: str | None = None
+    team_a_name: str | None = None
+    team_b_name: str | None = None

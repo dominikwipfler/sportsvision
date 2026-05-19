@@ -1,9 +1,9 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'motion/react';
-import { Upload, BarChart3,Calendar, Clock, Search, Filter, Video, Activity } from 'lucide-react';
+import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pencil, Check, X } from 'lucide-react';
 import { Button } from './ui/button';
 import logoImg from '../../imports/Logo.png';
-import { fetchMatches, fetchMatchStats, MatchMeta, MatchStatus } from './api';
+import { fetchMatches, fetchMatchStats, patchMatch, MatchMeta, MatchStatus } from './api';
 
 
 interface DashboardProps {
@@ -14,6 +14,7 @@ interface DashboardProps {
 type DashboardMatch = {
   id: string;
   fileName: string;
+  displayName: string;
   date: string;
   duration: string;
   status: MatchStatus;
@@ -27,19 +28,83 @@ type DashboardMatch = {
     score: string;
   };
 };
+
 function mapApiMatchToDashboard(m: MatchMeta): DashboardMatch {
   return {
     id: m.match_id,
     fileName: m.file_name || m.match_id,
+    displayName: m.display_name || '',
     date: m.date || '',
     duration: m.duration || '',
     status: m.status,
-    playersDetected: 0, 
+    playersDetected: 0,
     totalShots: 0,
     successRate: 0,
-    thumbnail: `${`${import.meta.env.VITE_BACKEND_URL || ''}/api/v1/matches/${m.match_id}/thumbnail`}`,
-    teams: { teamA: '', teamB: '', score: '' },
+    thumbnail: `${import.meta.env.VITE_BACKEND_URL || ''}/api/v1/matches/${m.match_id}/thumbnail`,
+    teams: { teamA: m.team_a_name || '', teamB: m.team_b_name || '', score: '' },
   };
+}
+
+function EditableField({
+  value,
+  placeholder,
+  onSave,
+  textClassName = '',
+}: {
+  value: string;
+  placeholder: string;
+  onSave: (val: string) => void;
+  textClassName?: string;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const cancelledRef = useRef(false);
+
+  const commit = () => {
+    cancelledRef.current = false;
+    const trimmed = draft.trim();
+    onSave(trimmed);
+    setEditing(false);
+  };
+
+  const cancel = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    cancelledRef.current = true;
+    setDraft(value);
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <span className="inline-flex items-center gap-1 z-10" onClick={e => e.stopPropagation()}>
+        <input
+          autoFocus
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') cancel(); }}
+          onBlur={() => { if (!cancelledRef.current) commit(); }}
+          className="text-sm border border-sky-400 rounded px-1 py-0.5 bg-white text-gray-900 outline-none w-36"
+        />
+        <button
+          onMouseDown={e => { e.preventDefault(); cancel(e); }}
+          className="text-red-500 hover:text-red-600"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 cursor-pointer ${textClassName}`}
+      onClick={e => { e.stopPropagation(); setDraft(value); setEditing(true); }}
+      title="Klicken zum Bearbeiten"
+    >
+      <span>{value || <span className="italic opacity-60">{placeholder}</span>}</span>
+      <Pencil className="w-3 h-3 opacity-30 shrink-0" />
+    </span>
+  );
 }
 
 function generateMockAnalysis(): any {
@@ -50,8 +115,8 @@ function generateMockAnalysis(): any {
     successfulShots: 28,
     framesExtracted: 97410,
     ballDetectionRate: 94.3,
-    teamAColor: 'Rot',
-    teamBColor: 'Blau',
+    teamAName: 'Rot',
+    teamBName: 'Blau',
     possession: {
       teamA: 58,
       teamB: 42,
@@ -226,6 +291,31 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
     };
   }, [loadMatches]);
 
+  const handlePatch = useCallback(
+    async (matchId: string, data: { display_name?: string; team_a_name?: string; team_b_name?: string }) => {
+      // Optimistic update
+      setMatches(prev => prev.map(m => {
+        if (m.id !== matchId) return m;
+        return {
+          ...m,
+          displayName: data.display_name ?? m.displayName,
+          teams: {
+            ...m.teams,
+            teamA: data.team_a_name ?? m.teams.teamA,
+            teamB: data.team_b_name ?? m.teams.teamB,
+          },
+        };
+      }));
+      try {
+        await patchMatch(matchId, data);
+      } catch {
+        // Revert on error by reloading
+        loadMatches().then(updated => setMatches(updated)).catch(() => {});
+      }
+    },
+    [loadMatches],
+  );
+
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'date' | 'name'>('date');
 
@@ -398,7 +488,15 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
               className={`bg-white rounded-xl shadow-lg overflow-hidden transition-all ${
                 isClickable ? 'hover:shadow-2xl cursor-pointer group' : 'opacity-80'
               }`}
-              onClick={() => isClickable && onViewMatch(match.id, generateMockAnalysis(), match.fileName)}
+              onClick={() => isClickable && onViewMatch(
+                match.id,
+                {
+                  ...generateMockAnalysis(),
+                  teamAName: match.teams.teamA || 'Team A',
+                  teamBName: match.teams.teamB || 'Team B',
+                },
+                match.displayName || match.fileName,
+              )}
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.4, delay: 0.3 + index * 0.1 }}
@@ -433,30 +531,54 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
                   <StatusBadge status={match.status} />
                 </div>
                 <div className="absolute bottom-3 left-3 right-3">
-                  <p className="text-white font-semibold text-sm truncate">{match.fileName}</p>
-                  <div className="flex items-center gap-3 mt-1 text-white/90 text-xs">
-                    {match.duration && (
-                      <span className="flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {match.duration}
-                      </span>
-                    )}
-                    <span className="font-bold">{match.teams.score}</span>
-                  </div>
+                  {isClickable ? (
+                    <EditableField
+                      value={match.displayName}
+                      placeholder={match.fileName}
+                      onSave={val => handlePatch(match.id, { display_name: val })}
+                      textClassName="text-white font-semibold text-sm"
+                    />
+                  ) : (
+                    <p className="text-white font-semibold text-sm truncate">{match.displayName || match.fileName}</p>
+                  )}
+                  {match.duration && (
+                    <div className="flex items-center gap-1 mt-1 text-white/90 text-xs">
+                      <Clock className="w-3 h-3" />
+                      {match.duration}
+                    </div>
+                  )}
                 </div>
               </div>
 
               {/* Content */}
               <div className="p-4">
                 <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <div className={`w-3 h-3 rounded-full ${getTeamColor(match.teams.teamA)}`}></div>
-                    <span className="text-sm text-gray-700">{match.teams.teamA}</span>
-                    <span className="text-xs text-gray-400">vs</span>
-                    <div className={`w-3 h-3 rounded-full ${getTeamColor(match.teams.teamB)}`}></div>
-                    <span className="text-sm text-gray-700">{match.teams.teamB}</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-3 h-3 rounded-full bg-red-500 shrink-0"></div>
+                    {isClickable ? (
+                      <EditableField
+                        value={match.teams.teamA}
+                        placeholder="Team A"
+                        onSave={val => handlePatch(match.id, { team_a_name: val })}
+                        textClassName="text-sm text-gray-700"
+                      />
+                    ) : (
+                      <span className="text-sm text-gray-700">{match.teams.teamA || 'Team A'}</span>
+                    )}
+                    <span className="text-xs text-gray-400 shrink-0">vs</span>
+                    <div className="w-3 h-3 rounded-full bg-blue-500 shrink-0"></div>
+                    {isClickable ? (
+                      <EditableField
+                        value={match.teams.teamB}
+                        placeholder="Team B"
+                        onSave={val => handlePatch(match.id, { team_b_name: val })}
+                        textClassName="text-sm text-gray-700"
+                      />
+                    ) : (
+                      <span className="text-sm text-gray-700">{match.teams.teamB || 'Team B'}</span>
+                    )}
                   </div>
-                  <span className="text-xs text-gray-500">{match.date ? new Date(match.date).toLocaleDateString('de-DE') : ''}</span>
+                  <span className="text-xs text-gray-500 shrink-0">{match.date ? new Date(match.date).toLocaleDateString('de-DE') : ''}</span>
                 </div>
 
                 {match.status === 'done' && (

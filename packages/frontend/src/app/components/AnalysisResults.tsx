@@ -1,10 +1,133 @@
-import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, Video, Loader2 } from 'lucide-react';
+import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X } from 'lucide-react';
 import { Card } from './ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
 import { motion } from 'motion/react';
-import { useState, useEffect } from 'react';
-import { fetchMatchStats, MatchStats } from './api';
+import { useState, useEffect, useRef } from 'react';
+import { fetchMatchStats, patchMatch, MatchStats } from './api';
+
+function formatDuration(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+}
+
+function EditableField({
+  value,
+  placeholder,
+  onSave,
+  textClassName = '',
+}: {
+  value: string;
+  placeholder: string;
+  onSave: (val: string) => void;
+  textClassName?: string;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const cancelledRef = useRef(false);
+
+  const commit = () => {
+    cancelledRef.current = false;
+    onSave(draft.trim() || value);
+    setEditing(false);
+  };
+
+  const cancel = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    cancelledRef.current = true;
+    setDraft(value);
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <input
+          autoFocus
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') cancel(); }}
+          onBlur={() => { if (!cancelledRef.current) commit(); }}
+          className={`border border-white/50 rounded px-2 py-0.5 bg-white/20 outline-none min-w-32 ${textClassName}`}
+        />
+        <button onMouseDown={e => { e.preventDefault(); cancel(e); }} className="opacity-70 hover:opacity-100">
+          <X className="w-4 h-4" />
+        </button>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`inline-flex items-center gap-2 cursor-pointer ${textClassName}`}
+      onClick={() => { setDraft(value); setEditing(true); }}
+      title="Klicken zum Bearbeiten"
+    >
+      <span>{value || <span className="italic opacity-60">{placeholder}</span>}</span>
+      <Pencil className="w-3.5 h-3.5 opacity-40 shrink-0" />
+    </span>
+  );
+}
+
+function EditableFieldDark({
+  value,
+  placeholder,
+  onSave,
+  textClassName = '',
+}: {
+  value: string;
+  placeholder: string;
+  onSave: (val: string) => void;
+  textClassName?: string;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const cancelledRef = useRef(false);
+
+  const commit = () => {
+    cancelledRef.current = false;
+    onSave(draft.trim() || value);
+    setEditing(false);
+  };
+
+  const cancel = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    cancelledRef.current = true;
+    setDraft(value);
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <input
+          autoFocus
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') cancel(); }}
+          onBlur={() => { if (!cancelledRef.current) commit(); }}
+          className={`border border-sky-400 rounded px-2 py-0.5 bg-white text-gray-900 outline-none min-w-32 ${textClassName}`}
+        />
+        <button onMouseDown={e => { e.preventDefault(); cancel(e); }} className="text-red-500 hover:text-red-600">
+          <X className="w-4 h-4" />
+        </button>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`inline-flex items-center gap-2 cursor-pointer ${textClassName}`}
+      onClick={() => { setDraft(value); setEditing(true); }}
+      title="Klicken zum Bearbeiten"
+    >
+      <span>{value || <span className="italic opacity-50">{placeholder}</span>}</span>
+      <Pencil className="w-3.5 h-3.5 opacity-30 shrink-0" />
+    </span>
+  );
+}
 
 interface AnalysisData {
   duration: number;
@@ -13,8 +136,8 @@ interface AnalysisData {
   successfulShots: number;
   framesExtracted: number;
   ballDetectionRate: number;
-  teamAColor: string;
-  teamBColor: string;
+  teamAName: string;
+  teamBName: string;
   possession: {
     teamA: number;
     teamB: number;
@@ -178,22 +301,42 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
 
 export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsProps) {
   const [realStats, setRealStats] = useState<MatchStats | null>(null);
+  const [displayName, setDisplayName] = useState(videoName);
+  const [teamAName, setTeamAName] = useState(data.teamAName || 'Team A');
+  const [teamBName, setTeamBName] = useState(data.teamBName || 'Team B');
 
   useEffect(() => {
     if (!matchId) return;
     fetchMatchStats(matchId).then(d => { if (d) setRealStats(d); }).catch(() => {});
   }, [matchId]);
 
+  const saveName = (val: string) => {
+    setDisplayName(val);
+    if (matchId) patchMatch(matchId, { display_name: val }).catch(() => {});
+  };
+
+  const saveTeamA = (val: string) => {
+    setTeamAName(val);
+    if (matchId) patchMatch(matchId, { team_a_name: val }).catch(() => {});
+  };
+
+  const saveTeamB = (val: string) => {
+    setTeamBName(val);
+    if (matchId) patchMatch(matchId, { team_b_name: val }).catch(() => {});
+  };
+
   // Merge: real data overrides mock where available
   const hasPossession = realStats ? (realStats.possession_a + realStats.possession_b) > 0 : false;
+  // When a real matchId is present, show real values or "–"; never show misleading mock numbers.
+  const hasReal = realStats !== null;
   const display = {
-    framesExtracted: realStats?.total_frames ?? data.framesExtracted,
-    duration:        realStats?.duration_seconds ?? data.duration,
-    playersDetected: realStats?.players_detected ?? data.playersDetected,
-    ballDetectionRate: realStats?.ball_detection_rate ?? data.ballDetectionRate,
+    framesExtracted:    hasReal ? realStats!.total_frames    : data.framesExtracted,
+    duration:           hasReal ? realStats!.duration_seconds : data.duration,
+    playersDetected:    hasReal ? realStats!.players_detected : (matchId ? null : data.playersDetected),
+    ballDetectionRate:  hasReal ? realStats!.ball_detection_rate : (matchId ? null : data.ballDetectionRate),
     possessionA: hasPossession ? realStats!.possession_a : data.possession.teamA,
     possessionB: hasPossession ? realStats!.possession_b : data.possession.teamB,
-    playerDetectionRate: realStats?.player_detection_rate ?? data.qualityMetrics.playerDetectionRate,
+    playerDetectionRate: hasReal ? realStats!.player_detection_rate : data.qualityMetrics.playerDetectionRate,
   };
 
   const shotAccuracy = matchId ? null : ((data.successfulShots / data.totalShots) * 100).toFixed(1);
@@ -239,11 +382,18 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
             <Award className="w-8 h-8" />
             Match-Report Overview
           </h2>
-          <p className="text-blue-100 mt-1">{videoName}</p>
+          <div className="text-blue-100 mt-1">
+            <EditableField
+              value={displayName}
+              placeholder="Spielname eingeben…"
+              onSave={saveName}
+              textClassName="text-blue-100"
+            />
+          </div>
         </div>
         <Badge variant="outline" className="text-lg bg-white text-blue-900 border-0 px-4 py-2">
           <Clock className="w-4 h-4 mr-2" />
-          {Math.floor(display.duration / 60)}:{(display.duration % 60).toString().padStart(2, '0')} Min
+          {formatDuration(display.duration)}
         </Badge>
       </motion.div>
 
@@ -274,7 +424,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
               </div>
               <div>
                 <p className="text-sm text-gray-600 font-medium">Spieler erkannt</p>
-                <p className="text-3xl font-bold text-blue-700">{display.playersDetected}</p>
+                <p className="text-3xl font-bold text-blue-700">{display.playersDetected ?? '–'}</p>
               </div>
             </div>
           </Card>
@@ -288,7 +438,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
               </div>
               <div>
                 <p className="text-sm text-gray-600 font-medium">Ball-Detektion</p>
-                <p className="text-3xl font-bold text-orange-600">{display.ballDetectionRate}%</p>
+                <p className="text-3xl font-bold text-orange-600">{display.ballDetectionRate !== null ? `${display.ballDetectionRate}%` : '–'}</p>
               </div>
             </div>
           </Card>
@@ -320,20 +470,26 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
             <div className="flex items-center justify-between p-3 bg-red-50 rounded-lg border-2 border-red-200">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 bg-red-500 rounded-full border-2 border-red-700"></div>
-                <span className="font-semibold">Team A</span>
+                <EditableFieldDark
+                  value={teamAName}
+                  placeholder="Team A"
+                  onSave={saveTeamA}
+                  textClassName="font-semibold text-gray-900"
+                />
               </div>
-              {teamACount !== null
-                ? <Badge className="bg-red-500">{teamACount} Spieler</Badge>
-                : <Badge className="bg-red-500">Trikot: {data.teamAColor}</Badge>}
+              {teamACount !== null && <Badge className="bg-red-500">{teamACount} Spieler</Badge>}
             </div>
             <div className="flex items-center justify-between p-3 bg-blue-50 rounded-lg border-2 border-blue-200">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 bg-blue-500 rounded-full border-2 border-blue-700"></div>
-                <span className="font-semibold">Team B</span>
+                <EditableFieldDark
+                  value={teamBName}
+                  placeholder="Team B"
+                  onSave={saveTeamB}
+                  textClassName="font-semibold text-gray-900"
+                />
               </div>
-              {teamBCount !== null
-                ? <Badge className="bg-blue-500">{teamBCount} Spieler</Badge>
-                : <Badge className="bg-blue-500">Trikot: {data.teamBColor}</Badge>}
+              {teamBCount !== null && <Badge className="bg-blue-500">{teamBCount} Spieler</Badge>}
             </div>
           </div>
         </Card>

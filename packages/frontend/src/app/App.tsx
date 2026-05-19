@@ -17,8 +17,8 @@ interface AnalysisData {
   successfulShots: number;
   framesExtracted: number;
   ballDetectionRate: number;
-  teamAColor: string;
-  teamBColor: string;
+  teamAName: string;
+  teamBName: string;
   possession: {
     teamA: number;
     teamB: number;
@@ -86,8 +86,8 @@ function generateMockAnalysis(): AnalysisData {
     successfulShots: 28,
     framesExtracted: 97410,
     ballDetectionRate: 94.3,
-    teamAColor: 'Rot',
-    teamBColor: 'Blau',
+    teamAName: 'Rot',
+    teamBName: 'Blau',
     possession: {
       teamA: 58,
       teamB: 42,

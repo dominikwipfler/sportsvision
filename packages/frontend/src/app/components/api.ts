@@ -9,6 +9,9 @@ export interface MatchMeta {
   status: MatchStatus;
   date?: string;
   duration?: string;
+  display_name?: string;
+  team_a_name?: string;
+  team_b_name?: string;
 }
 
 export interface MatchStats {
@@ -39,4 +42,16 @@ export async function fetchMatchStats(matchId: string): Promise<MatchStats | nul
   const res = await fetch(`${import.meta.env.VITE_BACKEND_URL || ''}/api/v1/matches/${matchId}/stats`);
   if (!res.ok) return null;
   return res.json();
+}
+
+export async function patchMatch(
+  matchId: string,
+  data: { display_name?: string; team_a_name?: string; team_b_name?: string },
+): Promise<void> {
+  const res = await fetch(`${import.meta.env.VITE_BACKEND_URL || ''}/api/v1/matches/${matchId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) throw new Error('Fehler beim Speichern');
 }

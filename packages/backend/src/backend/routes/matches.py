@@ -3,9 +3,11 @@ from pathlib import Path
 
 import cv2
 from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel
 
 from backend.config import settings
 from backend.db import query_duckdb
+from backend.meta import read_meta, write_meta
 from backend.status import all_statuses, read_status, write_status
 from backend.types import MatchMeta
 
@@ -70,6 +72,7 @@ def list_matches():
             status = "done"
             write_status(row["match_id"], "done")
 
+        meta = read_meta(row["match_id"])
         seen_ids.add(row["match_id"])
         result.append(
             MatchMeta(
@@ -82,6 +85,9 @@ def list_matches():
                 date=date_str,
                 ingested_at=date_str,
                 status=status,
+                display_name=meta.get("display_name"),
+                team_a_name=meta.get("team_a_name"),
+                team_b_name=meta.get("team_b_name"),
             )
         )
 
@@ -102,6 +108,22 @@ def list_matches():
         )
 
     return result
+
+
+class MatchPatch(BaseModel):
+    display_name: str | None = None
+    team_a_name: str | None = None
+    team_b_name: str | None = None
+
+
+@router.patch("/matches/{match_id}")
+def update_match(match_id: str, body: MatchPatch) -> dict:
+    """Update editable metadata for a match (name and team names)."""
+    update = body.model_dump(exclude_none=True)
+    if not update:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    write_meta(match_id, update)
+    return {"ok": True}
 
 
 @router.get("/matches/{match_id}/stats")
