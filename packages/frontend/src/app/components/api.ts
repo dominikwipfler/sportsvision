@@ -11,8 +11,32 @@ export interface MatchMeta {
   duration?: string;
 }
 
+export interface MatchStats {
+  total_frames: number;
+  fps: number;
+  duration_seconds: number;
+  players_detected: number;
+  ball_detection_rate: number;
+  player_detection_rate: number;
+  possession_a: number;
+  possession_b: number;
+  player_stats: Array<{
+    track_id: number;
+    team: string;
+    frame_count: number;
+    avg_confidence_pct: number;
+    distance_m: number;
+  }>;
+}
+
 export async function fetchMatches(): Promise<MatchMeta[]> {
   const res = await fetch(`${import.meta.env.VITE_BACKEND_URL || ''}/api/v1/matches`);
   if (!res.ok) throw new Error('Fehler beim Laden der Matches');
+  return res.json();
+}
+
+export async function fetchMatchStats(matchId: string): Promise<MatchStats | null> {
+  const res = await fetch(`${import.meta.env.VITE_BACKEND_URL || ''}/api/v1/matches/${matchId}/stats`);
+  if (!res.ok) return null;
   return res.json();
 }

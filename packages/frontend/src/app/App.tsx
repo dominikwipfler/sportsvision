@@ -70,7 +70,7 @@ const processingSteps = [
   'Kameraanpassung und Frame-Extraktion (OpenCV)...',
   'Objekterkennung: Spieler, Ball und Spielfeld...',
   'Bounding Box Visualisierung aktiv...',
-  'Trikotfarben-Erkennung (K-Means Clustering)...',
+  'Trikotfarben-Erkennung (HDBSCAN Clustering)...',
   'Automatische Teameinteilung läuft...',
   'Abwehrformationen werden klassifiziert...',
   'Offensive Spielzüge werden erkannt...',
@@ -288,7 +288,7 @@ function App() {
               animate={{ opacity: 1 }}
               transition={{ duration: 0.8, delay: 0.6 }}
             >
-              <p>Powered by OpenCV, K-Means Clustering & Deep Learning</p>
+              <p>Powered by OpenCV, HDBSCAN Clustering & Deep Learning</p>
             </motion.div>
           </div>
         )}

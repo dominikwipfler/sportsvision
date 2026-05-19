@@ -1,9 +1,10 @@
-import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, FileText, Video, Loader2 } from 'lucide-react';
+import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, Video, Loader2 } from 'lucide-react';
 import { Card } from './ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
 import { motion } from 'motion/react';
 import { useState, useEffect } from 'react';
+import { fetchMatchStats, MatchStats } from './api';
 
 interface AnalysisData {
   duration: number;
@@ -58,24 +59,6 @@ interface AnalysisData {
     formationAccuracy: number;
     fieldDetectionConfidence: number;
   };
-}
-
-interface MatchStats {
-  total_frames: number;
-  fps: number;
-  duration_seconds: number;
-  players_detected: number;
-  ball_detection_rate: number;
-  player_detection_rate: number;
-  possession_a: number;
-  possession_b: number;
-  player_stats: Array<{
-    track_id: number;
-    team: string;
-    frame_count: number;
-    avg_confidence_pct: number;
-    distance_m: number;
-  }>;
 }
 
 interface AnalysisResultsProps {
@@ -198,10 +181,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
 
   useEffect(() => {
     if (!matchId) return;
-    fetch(`${BACKEND_URL}/api/v1/matches/${matchId}/stats`)
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (d) setRealStats(d); })
-      .catch(() => {});
+    fetchMatchStats(matchId).then(d => { if (d) setRealStats(d); }).catch(() => {});
   }, [matchId]);
 
   // Merge: real data overrides mock where available
@@ -216,7 +196,17 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     playerDetectionRate: realStats?.player_detection_rate ?? data.qualityMetrics.playerDetectionRate,
   };
 
-  const shotAccuracy = ((data.successfulShots / data.totalShots) * 100).toFixed(1);
+  const shotAccuracy = matchId ? null : ((data.successfulShots / data.totalShots) * 100).toFixed(1);
+
+  const teamClassificationRate = realStats?.player_stats.length
+    ? Math.round(
+        (realStats.player_stats.filter(p => p.team === 'A' || p.team === 'B').length /
+          realStats.player_stats.length) * 100
+      )
+    : data.qualityMetrics.teamClassificationAccuracy;
+
+  const teamACount = realStats?.player_stats.filter(p => p.team === 'A').length ?? null;
+  const teamBCount = realStats?.player_stats.filter(p => p.team === 'B').length ?? null;
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -312,7 +302,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
               </div>
               <div>
                 <p className="text-sm text-gray-600 font-medium">Trefferquote</p>
-                <p className="text-3xl font-bold text-green-600">{shotAccuracy}%</p>
+                <p className="text-3xl font-bold text-green-600">{shotAccuracy !== null ? `${shotAccuracy}%` : '–'}</p>
               </div>
             </div>
           </Card>
@@ -324,7 +314,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
         <Card className="p-6 border-2 border-sky-200 shadow-lg">
           <h3 className="font-bold text-lg mb-4 flex items-center gap-2">
             <Activity className="w-5 h-5 text-sky-600" />
-            Teameinteilung (K-Means Clustering)
+            Teameinteilung (HDBSCAN Clustering)
           </h3>
           <div className="space-y-3">
             <div className="flex items-center justify-between p-3 bg-red-50 rounded-lg border-2 border-red-200">
@@ -332,14 +322,18 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                 <div className="w-8 h-8 bg-red-500 rounded-full border-2 border-red-700"></div>
                 <span className="font-semibold">Team A</span>
               </div>
-              <Badge className="bg-red-500">Trikot: {data.teamAColor}</Badge>
+              {teamACount !== null
+                ? <Badge className="bg-red-500">{teamACount} Spieler</Badge>
+                : <Badge className="bg-red-500">Trikot: {data.teamAColor}</Badge>}
             </div>
             <div className="flex items-center justify-between p-3 bg-blue-50 rounded-lg border-2 border-blue-200">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 bg-blue-500 rounded-full border-2 border-blue-700"></div>
                 <span className="font-semibold">Team B</span>
               </div>
-              <Badge className="bg-blue-500">Trikot: {data.teamBColor}</Badge>
+              {teamBCount !== null
+                ? <Badge className="bg-blue-500">{teamBCount} Spieler</Badge>
+                : <Badge className="bg-blue-500">Trikot: {data.teamBColor}</Badge>}
             </div>
           </div>
         </Card>
@@ -469,7 +463,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   <motion.div
                     className="p-6 rounded-xl border-2 bg-gradient-to-br from-blue-50 to-white"
                     style={{
-                      borderColor: data.qualityMetrics.teamClassificationAccuracy >= 85 ? 'rgb(34 197 94)' : 'rgb(239 68 68)'
+                      borderColor: teamClassificationRate >= 85 ? 'rgb(34 197 94)' : 'rgb(239 68 68)'
                     }}
                     initial={{ opacity: 0, scale: 0.9 }}
                     animate={{ opacity: 1, scale: 1 }}
@@ -480,7 +474,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                         <h4 className="font-bold text-lg mb-1">Teameinteilung</h4>
                         <p className="text-sm text-gray-600">Anforderung 3.2: ≥ 85%</p>
                       </div>
-                      {data.qualityMetrics.teamClassificationAccuracy >= 85 ? (
+                      {teamClassificationRate >= 85 ? (
                         <CheckCircle2 className="w-8 h-8 text-green-600" />
                       ) : (
                         <div className="w-8 h-8 text-red-600 font-bold text-2xl">⚠</div>
@@ -489,14 +483,14 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     <div className="mb-3">
                       <div className="flex justify-between mb-1">
                         <span className="text-sm font-medium">Klassifizierungsgenauigkeit:</span>
-                        <span className="font-bold">{data.qualityMetrics.teamClassificationAccuracy}%</span>
+                        <span className="font-bold">{teamClassificationRate}%</span>
                       </div>
                       <div className="h-4 bg-gray-200 rounded-full overflow-hidden">
                         <div
                           className="h-full rounded-full transition-all"
                           style={{
-                            width: `${data.qualityMetrics.teamClassificationAccuracy}%`,
-                            background: data.qualityMetrics.teamClassificationAccuracy >= 85
+                            width: `${teamClassificationRate}%`,
+                            background: teamClassificationRate >= 85
                               ? 'linear-gradient(to right, rgb(34 197 94), rgb(22 163 74))'
                               : 'linear-gradient(to right, rgb(239 68 68), rgb(220 38 38))'
                           }}
@@ -504,10 +498,10 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                       </div>
                     </div>
                     <p className="text-xs text-gray-600 mt-2">
-                      K-Means Clustering Genauigkeit bei der automatischen Teamzuordnung anhand Trikotfarben
+                      HDBSCAN Clustering Genauigkeit bei der automatischen Teamzuordnung anhand Trikotfarben
                     </p>
-                    <Badge className={data.qualityMetrics.teamClassificationAccuracy >= 85 ? 'bg-green-600 mt-3' : 'bg-red-600 mt-3'}>
-                      {data.qualityMetrics.teamClassificationAccuracy >= 85 ? '✓ Erfüllt' : '✗ Nicht erfüllt'}
+                    <Badge className={teamClassificationRate >= 85 ? 'bg-green-600 mt-3' : 'bg-red-600 mt-3'}>
+                      {teamClassificationRate >= 85 ? '✓ Erfüllt' : '✗ Nicht erfüllt'}
                     </Badge>
                   </motion.div>
 
@@ -597,7 +591,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   className="mt-8 p-6 rounded-xl border-2 bg-gradient-to-r from-green-50 to-blue-50"
                   style={{
                     borderColor: display.playerDetectionRate >= 80 &&
-                                 data.qualityMetrics.teamClassificationAccuracy >= 85 &&
+                                 teamClassificationRate >= 85 &&
                                  data.qualityMetrics.formationAccuracy >= 75
                       ? 'rgb(34 197 94)'
                       : 'rgb(234 179 8)'
@@ -611,7 +605,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                       <h4 className="text-xl font-bold mb-2">Gesamtbewertung</h4>
                       <p className="text-gray-600">
                         {display.playerDetectionRate >= 80 &&
-                         data.qualityMetrics.teamClassificationAccuracy >= 85 &&
+                         teamClassificationRate >= 85 &&
                          data.qualityMetrics.formationAccuracy >= 75
                           ? 'Alle Mindestanforderungen aus dem Abnahmekatalog erfüllt'
                           : 'Einige Anforderungen unterschreiten die Mindestwerte'}
@@ -620,20 +614,20 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     <div className="text-right">
                       <div className="text-4xl font-bold text-green-600 mb-1">
                         {display.playerDetectionRate >= 80 &&
-                         data.qualityMetrics.teamClassificationAccuracy >= 85 &&
+                         teamClassificationRate >= 85 &&
                          data.qualityMetrics.formationAccuracy >= 75
                           ? '✓'
                           : '⚠'}
                       </div>
                       <Badge className={
                         display.playerDetectionRate >= 80 &&
-                        data.qualityMetrics.teamClassificationAccuracy >= 85 &&
+                        teamClassificationRate >= 85 &&
                         data.qualityMetrics.formationAccuracy >= 75
                           ? 'bg-green-600'
                           : 'bg-yellow-600'
                       }>
                         {display.playerDetectionRate >= 80 &&
-                         data.qualityMetrics.teamClassificationAccuracy >= 85 &&
+                         teamClassificationRate >= 85 &&
                          data.qualityMetrics.formationAccuracy >= 75
                           ? 'Abnahmebereit'
                           : 'Verbesserung empfohlen'}

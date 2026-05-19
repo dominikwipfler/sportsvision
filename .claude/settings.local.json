@@ -4,7 +4,14 @@
       "PowerShell(head *)",
       "Bash(uv run *)",
       "PowerShell(Copy-Item *)",
-      "Bash(ruff format *)"
+      "Bash(ruff format *)",
+      "Bash(git checkout *)",
+      "PowerShell(git checkout *)",
+      "Bash(Get-ChildItem -Path \"C:\\\\Users\\\\domwipfler\\\\HKA\\\\CV-POC-HDBScan\" -Recurse -Force)",
+      "Bash(Select-Object FullName)",
+      "Bash(Sort-Object FullName)",
+      "PowerShell(Get-ChildItem -Path \"C:\\\\Users\\\\domwipfler\\\\HKA\\\\CV-POC-HDBScan\" | Where-Object { $_.Name -ne \".venv\" -and $_.Name -ne \".git\" -and $_.Name -ne \"__pycache__\" })",
+      "Bash(pnpm tsc *)"
     ]
   }
 }

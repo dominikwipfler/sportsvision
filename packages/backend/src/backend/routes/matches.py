@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Response
 
 from backend.config import settings
 from backend.db import query_duckdb
-from backend.status import all_statuses, read_status
+from backend.status import all_statuses, read_status, write_status
 from backend.types import MatchMeta
 
 THUMBNAIL_FRAME_INDEX = 42
@@ -64,6 +64,11 @@ def list_matches():
 
         date_str = row["ingested_at"].isoformat() if row.get("ingested_at") else None
         status = read_status(row["match_id"])
+        # Data is already in DuckDB → ingestion completed. Heal stale/missing status files
+        # so future query_duckdb calls aren't blocked by an orphaned "processing" entry.
+        if status in ("unknown", "processing"):
+            status = "done"
+            write_status(row["match_id"], "done")
 
         seen_ids.add(row["match_id"])
         result.append(

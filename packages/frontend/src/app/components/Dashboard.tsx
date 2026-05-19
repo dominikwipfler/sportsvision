@@ -1,9 +1,9 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'motion/react';
 import { Upload, BarChart3,Calendar, Clock, Search, Filter, Video, Activity } from 'lucide-react';
 import { Button } from './ui/button';
 import logoImg from '../../imports/Logo.png';
-import { fetchMatches, MatchMeta, MatchStatus } from './api';
+import { fetchMatches, fetchMatchStats, MatchMeta, MatchStatus } from './api';
 
 
 interface DashboardProps {
@@ -158,34 +158,73 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Persist across StrictMode double-mounts so only one interval is ever active.
+  const statsCache = useRef<Map<string, number>>(new Map());
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const loadMatches = useCallback(async (): Promise<DashboardMatch[]> => {
+    const apiMatches = await fetchMatches();
+
+    // Only fetch stats for done matches not yet in cache
+    const newDone = apiMatches.filter(
+      m => m.status === 'done' && !statsCache.current.has(m.match_id)
+    );
+    await Promise.allSettled(
+      newDone.map(async m => {
+        const stats = await fetchMatchStats(m.match_id);
+        if (stats) statsCache.current.set(m.match_id, stats.players_detected);
+      })
+    );
+
+    return apiMatches.map(m => {
+      const base = mapApiMatchToDashboard(m);
+      const players = statsCache.current.get(m.match_id);
+      return players !== undefined ? { ...base, playersDetected: players } : base;
+    });
+  }, []);
+
   useEffect(() => {
-    const fetchData = async () => {
-      setLoading(true);
-      try {
-        const matches = await fetchMatches();
-        setMatches(matches.map(mapApiMatchToDashboard));
-        setError(null);
-      } catch (e) {
-        setError((e as Error).message);
-      } finally {
-        setLoading(false);
+    let cancelled = false;
+
+    const poll = async () => {
+      const updated = await loadMatches().catch(() => null);
+      if (cancelled || !updated) return;
+      setMatches(updated);
+      if (!updated.some(m => m.status === 'processing')) {
+        clearInterval(intervalRef.current!);
+        intervalRef.current = null;
       }
     };
 
-    fetchData();
-
-    // Auto-refresh every 10s so processing status updates are visible
-    const interval = setInterval(async () => {
+    const init = async () => {
       try {
-        const matches = await fetchMatches();
-        setMatches(matches.map(mapApiMatchToDashboard));
-      } catch {
-        // Silently ignore refresh errors
-      }
-    }, 10_000);
+        const result = await loadMatches();
+        if (cancelled) return;
+        setMatches(result);
+        setError(null);
 
-    return () => clearInterval(interval);
-  }, []);
+        // Only poll while something is actively processing
+        if (result.some(m => m.status === 'processing') && !intervalRef.current) {
+          intervalRef.current = setInterval(poll, 10_000);
+        }
+      } catch (e) {
+        if (!cancelled) setError((e as Error).message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    setLoading(true);
+    init();
+
+    return () => {
+      cancelled = true;
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+    };
+  }, [loadMatches]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'date' | 'name'>('date');
@@ -469,7 +508,7 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
         animate={{ opacity: 1 }}
         transition={{ duration: 0.8, delay: 0.8 }}
       >
-        <p>Powered by OpenCV, K-Means Clustering & Deep Learning</p>
+        <p>Powered by OpenCV, HDBSCAN Clustering & Deep Learning</p>
       </motion.div>
     </div>
   );
