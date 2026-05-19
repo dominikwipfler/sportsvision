@@ -12,7 +12,7 @@ class IngestionSettings(BaseSettings):
 
     # Model identifiers — resolved against models_dir if not absolute paths
     detection_model: str = "ingestion/player_detection.pt"
-    ball_model: str = "ball_detection.pt"  # custom single-class handball ball model
+    ball_model: str = "ingestion/ball_detection.pt"  # custom single-class handball ball model
     court_model: str = "ingestion/court_detection.pt"  # YOLO-Pose court keypoint model
 
     # Detection thresholds
