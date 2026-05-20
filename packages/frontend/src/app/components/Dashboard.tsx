@@ -223,14 +223,11 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Persist across StrictMode double-mounts so only one interval is ever active.
   const statsCache = useRef<Map<string, number>>(new Map());
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const loadMatches = useCallback(async (): Promise<DashboardMatch[]> => {
     const apiMatches = await fetchMatches();
 
-    // Only fetch stats for done matches not yet in cache
     const newDone = apiMatches.filter(
       m => m.status === 'done' && !statsCache.current.has(m.match_id)
     );
@@ -251,43 +248,28 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
   useEffect(() => {
     let cancelled = false;
 
-    const poll = async () => {
-      const updated = await loadMatches().catch(() => null);
-      if (cancelled || !updated) return;
-      setMatches(updated);
-      if (!updated.some(m => m.status === 'processing')) {
-        clearInterval(intervalRef.current!);
-        intervalRef.current = null;
-      }
-    };
-
-    const init = async () => {
+    const doLoad = async (showLoading = false) => {
+      if (showLoading) setLoading(true);
       try {
         const result = await loadMatches();
-        if (cancelled) return;
-        setMatches(result);
-        setError(null);
-
-        // Only poll while something is actively processing
-        if (result.some(m => m.status === 'processing') && !intervalRef.current) {
-          intervalRef.current = setInterval(poll, 10_000);
-        }
+        if (!cancelled) { setMatches(result); setError(null); }
       } catch (e) {
         if (!cancelled) setError((e as Error).message);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && showLoading) setLoading(false);
       }
     };
 
-    setLoading(true);
-    init();
+    doLoad(true);
+
+    const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000';
+    const es = new EventSource(`${backendUrl}/api/v1/status/stream`);
+    es.addEventListener('status', () => { if (!cancelled) doLoad(); });
+    es.onerror = () => {};
 
     return () => {
       cancelled = true;
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
+      es.close();
     };
   }, [loadMatches]);
 

@@ -38,7 +38,7 @@ from ingestion.pipeline.team import TeamClassifier
 from ingestion.storage.schema import connect
 from ingestion.storage.writer import FrameWriter
 from ingestion.types import BallState, Detection, FrameState, PlayerState
-from ingestion.video import iter_frames
+from ingestion.video import iter_frames, iter_sampled_frames
 from ingestion.visualization.annotator import FrameAnnotator
 
 logger = logging.getLogger(__name__)
@@ -119,11 +119,11 @@ class IngestionOrchestrator:
         warmup_limit = settings.team_warmup_frames
 
         if self._person_detector is not None and self._team is not None:
-            logger.info("Phase 1: team classifier warm-up (%d frames)", warmup_limit)
+            logger.info(
+                "Phase 1: team classifier warm-up (%d frames, evenly sampled)", warmup_limit
+            )
             try:
-                for vf in iter_frames(video_path):
-                    if vf.frame_id >= warmup_limit:
-                        break
+                for vf in iter_sampled_frames(video_path, warmup_limit):
                     players_raw = self._person_detector.detect(vf.frame)
                     for det in players_raw:
                         self._team.collect(vf.frame, det.bbox)

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -6,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.routes import router as matches_router
 from backend.routes.upload import router as upload_router
-from backend.status import all_statuses, write_status
+from backend.status import all_statuses, register_loop, write_status
 
 logging.basicConfig(level=logging.INFO)
 
@@ -15,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    register_loop(asyncio.get_running_loop())
+
     # On startup: any status file still saying "processing" is an orphan from a
     # previous server run — no thread is alive to finish it, so mark as "failed".
     # This unblocks query_duckdb (which skips reads while anything is "processing").

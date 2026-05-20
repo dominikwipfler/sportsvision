@@ -470,7 +470,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
         <Card className="p-6 border-2 border-sky-200 shadow-lg">
           <h3 className="font-bold text-lg mb-4 flex items-center gap-2">
             <Activity className="w-5 h-5 text-sky-600" />
-            Teameinteilung (HDBSCAN Clustering)
+            Teameinteilung
           </h3>
           <div className="space-y-3">
             <div className="flex items-center justify-between p-3 bg-red-50 rounded-lg border-2 border-red-200">

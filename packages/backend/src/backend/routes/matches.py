@@ -1,14 +1,17 @@
+import asyncio
+import json
 import logging
 from pathlib import Path
 
 import cv2
 from fastapi import APIRouter, HTTPException, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from backend.config import settings
 from backend.db import query_duckdb
 from backend.meta import read_meta, write_meta
-from backend.status import all_statuses, read_status, write_status
+from backend.status import all_statuses, read_status, subscribe, unsubscribe, write_status
 from backend.types import MatchMeta
 
 THUMBNAIL_FRAME_INDEX = 42
@@ -44,6 +47,34 @@ def extract_frame_as_jpeg(video_path: Path, frame_index: int) -> bytes:
         return buffer.tobytes()
     finally:
         cap.release()
+
+
+@router.get("/status/stream")
+async def status_stream() -> StreamingResponse:
+    """Server-Sent Events stream: pushes a 'status' event whenever a match
+    transitions to a new pipeline state (processing → done / failed).
+    Clients connect once and receive push notifications instead of polling."""
+    queue = subscribe()
+
+    async def generator():
+        try:
+            yield "event: connected\ndata: {}\n\n"
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=25)
+                    yield f"event: status\ndata: {json.dumps(event)}\n\n"
+                except TimeoutError:
+                    yield ": heartbeat\n\n"
+        except GeneratorExit:
+            pass
+        finally:
+            unsubscribe(queue)
+
+    return StreamingResponse(
+        generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/matches", response_model=list[MatchMeta])
