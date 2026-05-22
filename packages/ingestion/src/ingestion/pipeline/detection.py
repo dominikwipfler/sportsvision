@@ -24,8 +24,6 @@ try:
 except ImportError:
     AVAILABLE = False
 
-_PERSON_CLASS = 0  # COCO class ID
-
 
 class PersonDetector:
     """YOLO11 + ByteTrack player detector."""
@@ -58,7 +56,6 @@ class PersonDetector:
         """
         results = self._model.track(
             frame,
-            classes=[_PERSON_CLASS],
             conf=self._confidence,
             imgsz=self._imgsz,
             half=self._half,
@@ -74,6 +71,8 @@ class PersonDetector:
                 xyxy = box.xyxy[0].cpu().numpy().astype(int)
                 x1, y1, x2, y2 = int(xyxy[0]), int(xyxy[1]), int(xyxy[2]), int(xyxy[3])
                 track_id = int(box.id[0]) if box.id is not None else -1
+                if track_id == -1:
+                    continue  # skip untracked detections — they cause PK conflicts
                 detections.append(
                     Detection(
                         track_id=track_id,
