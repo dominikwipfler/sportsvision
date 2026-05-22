@@ -15,6 +15,10 @@ _FONT = cv2.FONT_HERSHEY_SIMPLEX
 _TEAM_COLORS: dict[str, tuple[int, int, int]] = {
     "A": (255, 100, 0),
     "B": (0, 100, 255),
+    "player": (0, 255, 255),
+    "goalkeeper": (0, 180, 255),
+    "referee": (255, 180, 0),
+    "coach": (180, 255, 0),
     "unknown": (180, 180, 180),
 }
 _BALL_COLOR: tuple[int, int, int] = (0, 255, 255)
