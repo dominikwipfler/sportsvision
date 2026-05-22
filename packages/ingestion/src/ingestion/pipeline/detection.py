@@ -67,17 +67,21 @@ class PersonDetector:
         for r in results:
             if r.boxes is None:
                 continue
+            class_names: dict[int, str] = getattr(r, "names", {}) or {}
             for box in r.boxes:
                 xyxy = box.xyxy[0].cpu().numpy().astype(int)
                 x1, y1, x2, y2 = int(xyxy[0]), int(xyxy[1]), int(xyxy[2]), int(xyxy[3])
                 track_id = int(box.id[0]) if box.id is not None else -1
                 if track_id == -1:
                     continue  # skip untracked detections — they cause PK conflicts
+                cls_id = int(box.cls[0]) if box.cls is not None else -1
+                cls_name = class_names.get(cls_id, "unknown")
                 detections.append(
                     Detection(
                         track_id=track_id,
                         bbox=BoundingBox(x1, y1, x2, y2),
                         confidence=float(box.conf[0]),
+                        class_name=cls_name,
                     )
                 )
         detections.sort(key=lambda d: d.confidence, reverse=True)

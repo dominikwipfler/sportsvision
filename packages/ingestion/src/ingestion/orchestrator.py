@@ -233,8 +233,8 @@ class IngestionOrchestrator:
 
         players: list[PlayerState] = []
         for det in players_raw:
-            team = "unknown"
-            if self._team is not None:
+            team = det.class_name  # fallback: use YOLO class label
+            if self._team is not None and self._team.is_fitted:
                 with contextlib.suppress(NotImplementedError):
                     team = self._team.classify(frame, det.bbox)
 

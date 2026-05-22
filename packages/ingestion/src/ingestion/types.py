@@ -49,6 +49,7 @@ class Detection:
     track_id: int
     bbox: BoundingBox
     confidence: float
+    class_name: str = "unknown"  # YOLO class label (e.g. "player", "goalkeeper", "referee")
 
 
 @dataclass
