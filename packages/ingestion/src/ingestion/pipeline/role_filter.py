@@ -28,7 +28,6 @@ class RoleLimits:
     max_goalkeepers: int = 2  # 1 per team
     max_referees: int = 2
     max_field_players: int = 12  # 6 per team
-    max_coaches: int = 4
 
 
 # Maps YOLO class_name → RoleLimits field name
@@ -36,7 +35,6 @@ _CLASS_TO_LIMIT: dict[str, str] = {
     "goalkeeper": "max_goalkeepers",
     "referee": "max_referees",
     "player": "max_field_players",
-    "coach": "max_coaches",
 }
 
 

@@ -30,7 +30,7 @@ except ImportError:
 
 
 class PersonDetector:
-    """YOLO11 + ByteTrack player detector."""
+    """Modell + Tracker für die Spielererkennung."""
 
     _model: Any  # ultralytics.YOLO — imported lazily to respect AVAILABLE guard
 
