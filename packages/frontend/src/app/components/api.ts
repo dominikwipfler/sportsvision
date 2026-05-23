@@ -9,10 +9,75 @@ export interface MatchMeta {
   status: MatchStatus;
   date?: string;
   duration?: string;
+  display_name?: string;
+  team_a_name?: string;
+  team_b_name?: string;
 }
 
+export interface MatchStats {
+  total_frames: number;
+  fps: number;
+  duration_seconds: number;
+  players_detected: number;
+  ball_detection_rate: number;
+  player_detection_rate: number;
+  possession_a: number;
+  possession_b: number;
+  player_stats: Array<{
+    track_id: number;
+    team: string;
+    frame_count: number;
+    avg_confidence_pct: number;
+    distance_m: number;
+  }>;
+}
+
+const BASE = import.meta.env.VITE_BACKEND_URL || '';
+
+// ── in-flight deduplication ──────────────────────────────────────────────────
+// Two concurrent callers for the same resource share one Promise → one request.
+
+let matchesInFlight: Promise<MatchMeta[]> | null = null;
+
+const statsCache = new Map<string, MatchStats>();          // permanent — stats never change
+const statsInFlight = new Map<string, Promise<MatchStats | null>>();
+
+// ── public API ───────────────────────────────────────────────────────────────
+
 export async function fetchMatches(): Promise<MatchMeta[]> {
-  const res = await fetch(`${import.meta.env.VITE_BACKEND_URL || ''}/api/v1/matches`);
-  if (!res.ok) throw new Error('Fehler beim Laden der Matches');
-  return res.json();
+  if (matchesInFlight) return matchesInFlight;
+  matchesInFlight = fetch(`${BASE}/api/v1/matches`)
+    .then(r => { if (!r.ok) throw new Error('Fehler beim Laden der Matches'); return r.json() as Promise<MatchMeta[]>; })
+    .finally(() => { matchesInFlight = null; });
+  return matchesInFlight;
+}
+
+export async function fetchMatchStats(matchId: string): Promise<MatchStats | null> {
+  const cached = statsCache.get(matchId);
+  if (cached) return cached;
+
+  const inFlight = statsInFlight.get(matchId);
+  if (inFlight) return inFlight;
+
+  const promise = fetch(`${BASE}/api/v1/matches/${matchId}/stats`)
+    .then(r => r.ok ? (r.json() as Promise<MatchStats>) : null)
+    .then(data => { if (data) statsCache.set(matchId, data); return data; })
+    .finally(() => { statsInFlight.delete(matchId); });
+
+  statsInFlight.set(matchId, promise);
+  return promise;
+}
+
+export async function patchMatch(
+  matchId: string,
+  data: { display_name?: string; team_a_name?: string; team_b_name?: string },
+): Promise<void> {
+  const res = await fetch(`${BASE}/api/v1/matches/${matchId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) throw new Error('Fehler beim Speichern');
+  // Invalidate the stats cache so team-name updates are reflected on next fetch
+  statsCache.delete(matchId);
 }

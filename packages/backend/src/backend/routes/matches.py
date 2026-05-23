@@ -1,12 +1,17 @@
+import asyncio
+import json
 import logging
 from pathlib import Path
 
 import cv2
 from fastapi import APIRouter, HTTPException, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from backend.config import settings
 from backend.db import query_duckdb
-from backend.status import all_statuses, read_status
+from backend.meta import read_meta, write_meta
+from backend.status import all_statuses, read_status, subscribe, unsubscribe, write_status
 from backend.types import MatchMeta
 
 THUMBNAIL_FRAME_INDEX = 42
@@ -44,6 +49,34 @@ def extract_frame_as_jpeg(video_path: Path, frame_index: int) -> bytes:
         cap.release()
 
 
+@router.get("/status/stream")
+async def status_stream() -> StreamingResponse:
+    """Server-Sent Events stream: pushes a 'status' event whenever a match
+    transitions to a new pipeline state (processing → done / failed).
+    Clients connect once and receive push notifications instead of polling."""
+    queue = subscribe()
+
+    async def generator():
+        try:
+            yield "event: connected\ndata: {}\n\n"
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=25)
+                    yield f"event: status\ndata: {json.dumps(event)}\n\n"
+                except TimeoutError:
+                    yield ": heartbeat\n\n"
+        except GeneratorExit:
+            pass
+        finally:
+            unsubscribe(queue)
+
+    return StreamingResponse(
+        generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @router.get("/matches", response_model=list[MatchMeta])
 def list_matches():
     """Returns all matches — both completed (from DuckDB) and in-progress (from status files)."""
@@ -64,7 +97,13 @@ def list_matches():
 
         date_str = row["ingested_at"].isoformat() if row.get("ingested_at") else None
         status = read_status(row["match_id"])
+        # Data is already in DuckDB → ingestion completed. Heal stale/missing status files
+        # so future query_duckdb calls aren't blocked by an orphaned "processing" entry.
+        if status in ("unknown", "processing"):
+            status = "done"
+            write_status(row["match_id"], "done")
 
+        meta = read_meta(row["match_id"])
         seen_ids.add(row["match_id"])
         result.append(
             MatchMeta(
@@ -77,6 +116,9 @@ def list_matches():
                 date=date_str,
                 ingested_at=date_str,
                 status=status,
+                display_name=meta.get("display_name"),
+                team_a_name=meta.get("team_a_name"),
+                team_b_name=meta.get("team_b_name"),
             )
         )
 
@@ -97,6 +139,22 @@ def list_matches():
         )
 
     return result
+
+
+class MatchPatch(BaseModel):
+    display_name: str | None = None
+    team_a_name: str | None = None
+    team_b_name: str | None = None
+
+
+@router.patch("/matches/{match_id}")
+def update_match(match_id: str, body: MatchPatch) -> dict:
+    """Update editable metadata for a match (name and team names)."""
+    update = body.model_dump(exclude_none=True)
+    if not update:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    write_meta(match_id, update)
+    return {"ok": True}
 
 
 @router.get("/matches/{match_id}/stats")

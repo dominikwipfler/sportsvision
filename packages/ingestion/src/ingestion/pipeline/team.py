@@ -1,21 +1,48 @@
 """
-Team classifier.
+Team classifier — HDBSCAN + UMAP jersey-colour clustering.
 
-Port target: CV-POC-Wels/pipeline/team.py
-Key decisions made vs. POC:
-  - Explicit warm-up phase: collect() → fit() → classify()
-    This makes the state machine clear instead of implicit in the POC
-  - n_teams=2 covers the normal case; referees are classified as "unknown"
-    after fitting and can be post-processed by the orchestrator
-  - Team label assignment ("A" vs "B") is consistent within a match but
-    arbitrary across matches — the backend layer assigns real team names
+Ported from CV-POC-HDBScan/src/clustering.py and feature_extractor.py.
+
+Usage (same interface as the previous K-Means stub):
+
+    classifier = TeamClassifier(n_teams=2)
+
+    # Warm-up: collect samples from the first N frames
+    for frame, detections in warmup_frames:
+        for det in detections:
+            classifier.collect(frame, det.bbox)
+
+    classifier.fit()   # runs HDBSCAN on all collected features
+
+    # Classification: one call per player per frame
+    team = classifier.classify(frame, detection.bbox)  # "A" | "B" | "unknown"
+
+Algorithm
+---------
+1. collect() crops the torso region of each player and extracts a
+   21-dimensional feature vector (19 colour + 2 normalised position).
+2. fit() passes all collected features to ClusteringEngine which
+   - StandardScaler-normalises the 19 colour dims
+   - reduces to 10D with UMAP (if umap-learn is installed)
+   - clusters with HDBSCAN (sklearn >= 1.4)
+   - assigns roles: two largest clusters → Team A / B,
+     goal-zone clusters → Torwart, remaining → Schiedsrichter
+3. classify() extracts features from the new bbox, scales the colour
+   dims, and assigns the nearest cluster centroid's role.
 """
 
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 
+from ingestion.pipeline.clustering import ClusteringEngine, ClusterResult
+from ingestion.pipeline.feature_extractor import FeatureExtractor
+from ingestion.pipeline.utils.color_correction import apply_clahe, correct_white_balance
 from ingestion.types import BoundingBox
+
+logger = logging.getLogger(__name__)
 
 AVAILABLE: bool = True  # scikit-learn and opencv are core deps
 
@@ -23,67 +50,117 @@ _UNKNOWN = "unknown"
 
 
 class TeamClassifier:
-    """
-    Jersey-color K-Means team classifier.
-
-    Usage:
-        classifier = TeamClassifier(n_teams=2)
-
-        # Warm-up: collect samples from the first N frames
-        for frame, detections in warmup_frames:
-            for det in detections:
-                classifier.collect(frame, det.bbox)
-
-        classifier.fit()
-
-        # Classification: one call per player per frame
-        team = classifier.classify(frame, detection.bbox)  # "A" | "B" | "unknown"
-    """
-
     def __init__(self, n_teams: int = 2) -> None:
         self._n_teams = n_teams
         self._fitted = False
-        # TODO: port from CV-POC-Wels/pipeline/team.py — TeamClassifier.__init__
-        #   - initialise sample buffer (list of HSV histograms)
-        #   - store KMeans instance (scikit-learn)
+        self._extractor = FeatureExtractor(torso_top=0.15, torso_bottom=0.60)
+        self._engine = ClusteringEngine(min_cluster_size=50, min_samples=5, kmeans_k=5)
+        self._samples: list[np.ndarray] = []
+
+        # Populated in fit()
+        self._hdb_result: ClusterResult | None = None
+        # Centroids in scaled 19-dim colour space — used for nearest-centroid classify()
+        self._color_centroids: np.ndarray | None = None  # (n_clusters, 19)
+        self._centroid_labels: list[int] = []
+        self._label_to_team: dict[int, str] = {}
 
     @property
     def is_fitted(self) -> bool:
         return self._fitted
 
     def collect(self, frame: np.ndarray, bbox: BoundingBox) -> None:
+        """Extract a jersey-colour feature vector and accumulate it.
+
+        Call for every player detection during the warm-up phase.
         """
-        Accumulate one jersey color histogram sample.
-        Call this for every player detection during the warm-up phase.
-        """
-        # TODO: port from CV-POC-Wels/pipeline/team.py
-        #   1. Crop torso region from frame using bbox (upper ~40% of box)
-        #   2. Convert BGR→HSV
-        #   3. Compute HSV histogram (hue channel, 16 bins)
-        #   4. Append to sample buffer
-        raise NotImplementedError
+        frame = _preprocess(frame)
+        h, w = frame.shape[:2]
+        feat = self._extractor.extract(
+            frame,
+            (bbox.x1, bbox.y1, bbox.x2, bbox.y2),
+            frame_w=w,
+            frame_h=h,
+        )
+        if feat is not None:
+            self._samples.append(feat)
 
     def fit(self) -> None:
-        """
-        Fit K-Means on the accumulated samples.
+        """Cluster all accumulated samples with HDBSCAN.
+
         Raises RuntimeError if fewer than 2 * n_teams samples were collected.
         """
-        # TODO: port from CV-POC-Wels/pipeline/team.py
-        #   1. Stack sample buffer into array
-        #   2. Fit KMeans(n_clusters=n_teams)
-        #   3. Assign stable labels ("A"/"B") — e.g. sort cluster centers by mean hue
-        #   4. Set self._fitted = True
-        raise NotImplementedError
+        if len(self._samples) < 2 * self._n_teams:
+            raise RuntimeError(
+                f"TeamClassifier needs at least {2 * self._n_teams} samples, "
+                f"got {len(self._samples)}"
+            )
+
+        features = np.stack(self._samples)  # (N, 21)
+        hdb, _ = self._engine.fit(features, raw_features=features)
+        self._hdb_result = hdb
+
+        # Build centroids in scaled 19-dim colour space.
+        # HDBSCAN ran on exactly these dims, so nearest-centroid in this space
+        # is consistent with the clustering decision boundary.
+        color_scaled = self._engine._features_scaled[:, :19]
+        unique_labels = sorted(lbl for lbl in set(hdb.labels) if lbl != -1)
+        self._centroid_labels = unique_labels
+        self._color_centroids = np.array(
+            [color_scaled[hdb.labels == lbl].mean(axis=0) for lbl in unique_labels]
+        )  # (n_clusters, 19)
+
+        # Map HDBSCAN role strings to the "A" / "B" / "unknown" strings
+        # expected by the orchestrator and the DuckDB schema.
+        self._label_to_team = {}
+        for lbl in unique_labels:
+            role = hdb.role_map.get(lbl, _UNKNOWN)
+            if role == "Team A":
+                self._label_to_team[lbl] = "A"
+            elif role == "Team B":
+                self._label_to_team[lbl] = "B"
+            else:
+                # Torwart and Schiedsrichter are not a "team" in the schema
+                self._label_to_team[lbl] = _UNKNOWN
+
+        logger.info(
+            "TeamClassifier fitted: %d clusters, jersey colours: %s",
+            hdb.n_clusters,
+            hdb.team_colors,
+        )
+        self._fitted = True
 
     def classify(self, frame: np.ndarray, bbox: BoundingBox) -> str:
+        """Classify one player as 'A', 'B', or 'unknown'.
+
+        Uses nearest-centroid assignment in the fitted scaled colour space.
+        Returns 'unknown' if the classifier has not been fitted yet.
         """
-        Classify one player as "A", "B", or "unknown".
-        Returns "unknown" if the classifier has not been fitted yet.
-        """
-        if not self._fitted:
+        if not self._fitted or self._color_centroids is None:
             return _UNKNOWN
-        # TODO: port from CV-POC-Wels/pipeline/team.py
-        #   1. Extract HSV histogram from torso crop (same as collect)
-        #   2. Predict cluster label with fitted KMeans
-        #   3. Map cluster index to "A" / "B"
-        raise NotImplementedError
+
+        frame = _preprocess(frame)
+        h, w = frame.shape[:2]
+        feat = self._extractor.extract(
+            frame,
+            (bbox.x1, bbox.y1, bbox.x2, bbox.y2),
+            frame_w=w,
+            frame_h=h,
+        )
+        if feat is None:
+            return _UNKNOWN
+
+        # Scale the 19 colour features with the fitted StandardScaler
+        color_feat = feat[:19].reshape(1, -1)
+        color_scaled = self._engine._scaler.transform(color_feat)[0]
+
+        # Nearest centroid in scaled colour space → cluster label → team string
+        dists = np.linalg.norm(self._color_centroids - color_scaled, axis=1)
+        nearest_lbl = self._centroid_labels[int(np.argmin(dists))]
+
+        return self._label_to_team.get(nearest_lbl, _UNKNOWN)
+
+
+def _preprocess(frame: np.ndarray) -> np.ndarray:
+    """Gray-World white balance + CLAHE — same corrections as CV-POC-HDBScan."""
+    frame = correct_white_balance(frame)
+    return apply_clahe(frame)

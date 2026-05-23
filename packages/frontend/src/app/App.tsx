@@ -4,7 +4,7 @@ import { ProcessingStatus } from './components/ProcessingStatus';
 import { AnalysisResults } from './components/AnalysisResults';
 import { Dashboard } from './components/Dashboard';
 import { Button } from './components/ui/button';
-import { ArrowLeft, Video, Sparkles } from 'lucide-react';
+import { ArrowLeft} from 'lucide-react';
 import { motion } from 'motion/react';
 import logoImg from '../imports/Logo.png';
 
@@ -17,8 +17,8 @@ interface AnalysisData {
   successfulShots: number;
   framesExtracted: number;
   ballDetectionRate: number;
-  teamAColor: string;
-  teamBColor: string;
+  teamAName: string;
+  teamBName: string;
   possession: {
     teamA: number;
     teamB: number;
@@ -70,7 +70,7 @@ const processingSteps = [
   'Kameraanpassung und Frame-Extraktion (OpenCV)...',
   'Objekterkennung: Spieler, Ball und Spielfeld...',
   'Bounding Box Visualisierung aktiv...',
-  'Trikotfarben-Erkennung (K-Means Clustering)...',
+  'Trikotfarben-Erkennung (HDBSCAN Clustering)...',
   'Automatische Teameinteilung läuft...',
   'Abwehrformationen werden klassifiziert...',
   'Offensive Spielzüge werden erkannt...',
@@ -86,8 +86,8 @@ function generateMockAnalysis(): AnalysisData {
     successfulShots: 28,
     framesExtracted: 97410,
     ballDetectionRate: 94.3,
-    teamAColor: 'Rot',
-    teamBColor: 'Blau',
+    teamAName: 'Rot',
+    teamBName: 'Blau',
     possession: {
       teamA: 58,
       teamB: 42,
@@ -150,7 +150,6 @@ function App() {
   const [progress, setProgress] = useState(0);
   const [currentStep, setCurrentStep] = useState('');
   const [analysisData, setAnalysisData] = useState<AnalysisData | null>(null);
-  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
 
   // Handle video upload — go back to dashboard so user sees status there
   const handleVideoUpload = (_file: File, _newMatchId: string) => {
@@ -161,18 +160,23 @@ function App() {
   useEffect(() => {
     if (state !== 'processing' || !matchId) return;
 
+    let cancelled = false;
+
     const checkProcessingStatus = async () => {
+      if (cancelled) return;
       try {
         const response = await fetch(`${import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000'}/api/v1/videos/${matchId}/output`);
         const data = await response.json();
-        
+        if (cancelled) return;
+
         if (data.status === 'ready') {
           setProgress(100);
           setCurrentStep('Verarbeitung abgeschlossen!');
-          
           setTimeout(() => {
-            setAnalysisData(generateMockAnalysis());
-            setState('results');
+            if (!cancelled) {
+              setAnalysisData(generateMockAnalysis());
+              setState('results');
+            }
           }, 500);
         } else if (data.status === 'failed') {
           setCurrentStep('Verarbeitung fehlgeschlagen.');
@@ -182,13 +186,13 @@ function App() {
           setProgress((prev) => Math.min(prev + Math.random() * 3 + 1, 95));
         }
       } catch (error) {
-        console.error('Error checking processing status:', error);
+        if (!cancelled) console.error('Error checking processing status:', error);
       }
     };
 
     const interval = setInterval(checkProcessingStatus, 10000);
     checkProcessingStatus();
-    return () => clearInterval(interval);
+    return () => { cancelled = true; clearInterval(interval); };
   }, [state, matchId]);
 
   const handleReset = () => {
@@ -288,7 +292,7 @@ function App() {
               animate={{ opacity: 1 }}
               transition={{ duration: 0.8, delay: 0.6 }}
             >
-              <p>Powered by OpenCV, K-Means Clustering & Deep Learning</p>
+              <p>Powered by OpenCV, HDBSCAN Clustering & Deep Learning</p>
             </motion.div>
           </div>
         )}
