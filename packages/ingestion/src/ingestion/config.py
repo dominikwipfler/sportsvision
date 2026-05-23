@@ -23,6 +23,14 @@ class IngestionSettings(BaseSettings):
     max_persons: int = 20
     n_teams: int = 2
 
+    # Handball role limits — soft caps per YOLO class per frame.
+    # Excess detections are pruned by lowest confidence first.
+    # Set to 0 to disable a specific cap (keeps all detections of that class).
+    max_goalkeepers: int = 2  # 1 per team
+    max_referees: int = 2
+    max_field_players: int = 12  # 6 per team
+    max_coaches: int = 4
+
     # Inference performance
     # imgsz: larger = more accurate on small/distant players, slower.
     #   1280 — high quality (original default)

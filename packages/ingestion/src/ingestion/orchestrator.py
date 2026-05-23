@@ -37,6 +37,7 @@ from ingestion.pipeline.court import CourtMapper
 from ingestion.pipeline.court_reference import COURT_REFERENCE
 from ingestion.pipeline.detection import PersonDetector
 from ingestion.pipeline.pose import PoseDetector
+from ingestion.pipeline.role_filter import RoleLimits, filter_by_role
 from ingestion.pipeline.team import TeamClassifier
 from ingestion.storage.schema import connect
 from ingestion.storage.writer import FrameWriter
@@ -126,6 +127,12 @@ class IngestionOrchestrator:
                 )
 
         self._min_court_keypoints: int = settings.min_court_keypoints
+        self._role_limits = RoleLimits(
+            max_goalkeepers=settings.max_goalkeepers,
+            max_referees=settings.max_referees,
+            max_field_players=settings.max_field_players,
+            max_coaches=settings.max_coaches,
+        )
 
     def run(
         self,
@@ -225,6 +232,7 @@ class IngestionOrchestrator:
         if self._person_detector is not None:
             with contextlib.suppress(NotImplementedError):
                 players_raw = self._person_detector.detect(frame)
+            players_raw = filter_by_role(players_raw, self._role_limits)
 
         ball_raw: Detection | None = None
         if self._ball_detector is not None:

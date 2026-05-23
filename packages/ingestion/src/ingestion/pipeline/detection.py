@@ -11,11 +11,15 @@ Key decisions made vs. POC:
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from ingestion.types import BoundingBox, Detection
+
+_REPO_ROOT = Path(__file__).resolve().parents[5]
+_TRACKER_YAML = str(_REPO_ROOT / "data" / "input" / "botsort.yaml")
 
 try:
     import ultralytics
@@ -60,7 +64,7 @@ class PersonDetector:
             imgsz=self._imgsz,
             half=self._half,
             persist=True,
-            tracker="bytetrack.yaml",
+            tracker=_TRACKER_YAML,
             verbose=False,
         )
         detections: list[Detection] = []
