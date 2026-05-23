@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'motion/react';
-import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pencil, Check, X } from 'lucide-react';
+import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pencil, X } from 'lucide-react';
 import { Button } from './ui/button';
 import logoImg from '../../imports/Logo.png';
 import { fetchMatches, fetchMatchStats, patchMatch, MatchMeta, MatchStatus } from './api';
@@ -172,7 +172,6 @@ function generateMockAnalysis(): any {
   };
 }
 
-const getTeamColor = (color: string): string => {
   const colorMap: { [key: string]: string } = {
     'Rot': 'bg-red-500',
     'Blau': 'bg-blue-500',

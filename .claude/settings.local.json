@@ -11,7 +11,11 @@
       "Bash(Select-Object FullName)",
       "Bash(Sort-Object FullName)",
       "PowerShell(Get-ChildItem -Path \"C:\\\\Users\\\\domwipfler\\\\HKA\\\\CV-POC-HDBScan\" | Where-Object { $_.Name -ne \".venv\" -and $_.Name -ne \".git\" -and $_.Name -ne \"__pycache__\" })",
-      "Bash(pnpm tsc *)"
+      "Bash(pnpm tsc *)",
+      "PowerShell(winget upgrade *)",
+      "Bash(winget upgrade *)",
+      "Bash(winget list *)",
+      "Bash(winget show *)"
     ]
   }
 }

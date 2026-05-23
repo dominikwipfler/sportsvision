@@ -4,7 +4,7 @@ import { ProcessingStatus } from './components/ProcessingStatus';
 import { AnalysisResults } from './components/AnalysisResults';
 import { Dashboard } from './components/Dashboard';
 import { Button } from './components/ui/button';
-import { ArrowLeft, Video, Sparkles } from 'lucide-react';
+import { ArrowLeft} from 'lucide-react';
 import { motion } from 'motion/react';
 import logoImg from '../imports/Logo.png';
 
@@ -150,7 +150,6 @@ function App() {
   const [progress, setProgress] = useState(0);
   const [currentStep, setCurrentStep] = useState('');
   const [analysisData, setAnalysisData] = useState<AnalysisData | null>(null);
-  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
 
   // Handle video upload — go back to dashboard so user sees status there
   const handleVideoUpload = (_file: File, _newMatchId: string) => {
