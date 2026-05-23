@@ -11,14 +11,25 @@ class IngestionSettings(BaseSettings):
     model_config = {"env_prefix": "WELS_"}
 
     # Model identifiers — resolved against models_dir if not absolute paths
-    detection_model: str = "yolo11m.pt"
-    ball_model: str = "ball_detection.pt"  # custom single-class handball ball model
+    detection_model: str = "ingestion/player_detection.pt"
+    ball_model: str = "ingestion/ball_detection.pt"  # custom single-class handball ball model
+    court_model: str = "ingestion/court_detection.pt"  # YOLO-Pose court keypoint model
 
     # Detection thresholds
     detection_confidence: float = 0.3
     ball_confidence: float = 0.15
+    court_confidence: float = 0.25  # keypoint visibility threshold for court detection
+    min_court_keypoints: int = 4  # minimum keypoints needed for homography estimation
     max_persons: int = 20
     n_teams: int = 2
+
+    # Handball role limits — soft caps per YOLO class per frame.
+    # Excess detections are pruned by lowest confidence first.
+    # Set to 0 to disable a specific cap (keeps all detections of that class).
+    max_goalkeepers: int = 2  # 1 per team
+    max_referees: int = 2
+    max_field_players: int = 12  # 6 per team
+    max_coaches: int = 4
 
     # Inference performance
     # imgsz: larger = more accurate on small/distant players, slower.

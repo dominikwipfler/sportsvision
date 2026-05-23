@@ -11,11 +11,15 @@ Key decisions made vs. POC:
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from ingestion.types import BoundingBox, Detection
+
+_REPO_ROOT = Path(__file__).resolve().parents[5]
+_TRACKER_YAML = str(_REPO_ROOT / "data" / "input" / "botsort.yaml")
 
 try:
     import ultralytics
@@ -24,11 +28,9 @@ try:
 except ImportError:
     AVAILABLE = False
 
-_PERSON_CLASS = 0  # COCO class ID
-
 
 class PersonDetector:
-    """YOLO11 + ByteTrack player detector."""
+    """Modell + Tracker für die Spielererkennung."""
 
     _model: Any  # ultralytics.YOLO — imported lazily to respect AVAILABLE guard
 
@@ -58,27 +60,32 @@ class PersonDetector:
         """
         results = self._model.track(
             frame,
-            classes=[_PERSON_CLASS],
             conf=self._confidence,
             imgsz=self._imgsz,
             half=self._half,
             persist=True,
-            tracker="bytetrack.yaml",
+            tracker=_TRACKER_YAML,
             verbose=False,
         )
         detections: list[Detection] = []
         for r in results:
             if r.boxes is None:
                 continue
+            class_names: dict[int, str] = getattr(r, "names", {}) or {}
             for box in r.boxes:
                 xyxy = box.xyxy[0].cpu().numpy().astype(int)
                 x1, y1, x2, y2 = int(xyxy[0]), int(xyxy[1]), int(xyxy[2]), int(xyxy[3])
                 track_id = int(box.id[0]) if box.id is not None else -1
+                if track_id == -1:
+                    continue  # skip untracked detections — they cause PK conflicts
+                cls_id = int(box.cls[0]) if box.cls is not None else -1
+                cls_name = class_names.get(cls_id, "unknown")
                 detections.append(
                     Detection(
                         track_id=track_id,
                         bbox=BoundingBox(x1, y1, x2, y2),
                         confidence=float(box.conf[0]),
+                        class_name=cls_name,
                     )
                 )
         detections.sort(key=lambda d: d.confidence, reverse=True)
