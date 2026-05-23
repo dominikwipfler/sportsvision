@@ -202,7 +202,6 @@ function App() {
     setProgress(0);
     setCurrentStep('');
     setAnalysisData(null);
-    setSelectedMatchId(null);
   };
 
   const handleNewUpload = () => {
@@ -210,7 +209,6 @@ function App() {
   };
 
   const handleViewMatch = (id: string, data: AnalysisData, fileName: string) => {
-    setSelectedMatchId(id);
     setMatchId(id);
     setAnalysisData(data);
     setVideoFile(new File([], fileName));
