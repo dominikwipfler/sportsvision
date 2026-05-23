@@ -29,7 +29,6 @@ class IngestionSettings(BaseSettings):
     max_goalkeepers: int = 2  # 1 per team
     max_referees: int = 2
     max_field_players: int = 12  # 6 per team
-    max_coaches: int = 4
 
     # Inference performance
     # imgsz: larger = more accurate on small/distant players, slower.
