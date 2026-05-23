@@ -60,6 +60,24 @@ CREATE INDEX IF NOT EXISTS idx_formations_match_frame
 
 CREATE INDEX IF NOT EXISTS idx_possession_match
     ON possession_phases (match_id, start_frame);
+
+-- Contrastive formation embeddings: one 128-dim vector per team per frame.
+-- Written by wels-score when a formation encoder checkpoint is present.
+-- The formation column mirrors the formations table but uses the contrastive
+-- k-NN classifier instead of rule-based thresholds — more robust to noisy
+-- homography output and missed player detections.
+CREATE TABLE IF NOT EXISTS formation_embeddings (
+    match_id   TEXT    NOT NULL,
+    frame_id   INTEGER NOT NULL,
+    team       TEXT    NOT NULL,
+    formation  TEXT    NOT NULL,   -- k-NN label from ContrastiveFormationClassifier
+    emb_0      FLOAT   NOT NULL,   -- first two dims stored for quick scatter plots
+    emb_1      FLOAT   NOT NULL,
+    PRIMARY KEY (match_id, frame_id, team)
+);
+
+CREATE INDEX IF NOT EXISTS idx_formation_emb_match_frame
+    ON formation_embeddings (match_id, frame_id);
 """
 
 

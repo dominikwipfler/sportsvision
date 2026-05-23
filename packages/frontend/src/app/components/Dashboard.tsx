@@ -172,17 +172,6 @@ function generateMockAnalysis(): any {
   };
 }
 
-  const colorMap: { [key: string]: string } = {
-    'Rot': 'bg-red-500',
-    'Blau': 'bg-blue-500',
-    'Grün': 'bg-green-500',
-    'Gelb': 'bg-yellow-500',
-    'Weiß': 'bg-gray-300',
-    'Schwarz': 'bg-gray-900'
-  };
-  return colorMap[color] || 'bg-gray-500';
-};
-
 function StatusBadge({ status }: { status: MatchStatus }) {
   switch (status) {
     case 'done':

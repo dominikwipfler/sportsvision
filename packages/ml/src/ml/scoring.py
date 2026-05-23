@@ -31,6 +31,8 @@ from ml.analysis.possession import PossessionPhase, detect_phases
 from ml.config import MLSettings
 from ml.storage.schema import connect
 
+_FORMATION_ENCODER_CHECKPOINT = "formation_encoder.pt"
+
 logger = logging.getLogger(__name__)
 
 # Score every Nth frame for formations (formations change slowly — no need per-frame)
@@ -67,6 +69,21 @@ class MatchScorer:
                 checkpoint_path,
             )
 
+        # Contrastive formation encoder is optional
+        self._formation_clf = None
+        enc_path = settings.models_dir / _FORMATION_ENCODER_CHECKPOINT
+        if enc_path.exists():
+            from ml.analysis.formation_contrastive import ContrastiveFormationClassifier
+
+            self._formation_clf = ContrastiveFormationClassifier.from_checkpoint(enc_path)
+            logger.info("Loaded formation encoder from %s", enc_path)
+        else:
+            logger.info(
+                "No formation encoder checkpoint found at %s — "
+                "falling back to rule-based formation classifier",
+                enc_path,
+            )
+
     def score(self, match_id: str) -> None:
         """Score one match and write all output tables."""
         conn = connect(self._settings.duckdb_path)
@@ -89,7 +106,7 @@ class MatchScorer:
             logger.info("Step 1/3: action predictions — skipped (no checkpoint)")
 
         logger.info("Step 2/3: formation classification")
-        _classify_formations(conn, match_id)
+        _classify_formations(conn, match_id, self._formation_clf)
 
         logger.info("Step 3/3: possession phases")
         _detect_possession(conn, match_id, fps, self._settings)
@@ -179,68 +196,134 @@ def _insert_predictions(
 def _classify_formations(
     conn: duckdb.DuckDBPyConnection,
     match_id: str,
+    formation_clf: object = None,
 ) -> None:
-    """Write formations rows for both teams at every _FORMATION_STRIDE frames."""
-    # Determine which side each team defends by their average position
-    side_row = conn.execute(
-        """
-        SELECT team, AVG(court_x) AS avg_x
-        FROM players
-        WHERE match_id = ? AND team IN ('A', 'B') AND court_x IS NOT NULL
-        GROUP BY team
-        """,
-        [match_id],
-    ).fetchall()
+    """
+    Write formations rows for both teams at every _FORMATION_STRIDE frames.
 
-    # Team with lower avg_x defends the left goal (x=0)
+    When a ContrastiveFormationClassifier is provided it is used instead of the
+    rule-based classifier. The contrastive model is robust to noisy homography
+    output because it was trained with augmentations simulating position errors.
+    """
+    has_court = (
+        conn.execute(
+            "SELECT COUNT(*) FROM players WHERE match_id = ? AND court_x IS NOT NULL",
+            [match_id],
+        ).fetchone()[0]
+        > 0
+    )
+
+    has_team_labels = (
+        conn.execute(
+            "SELECT COUNT(*) FROM players WHERE match_id = ? AND team IN ('A', 'B')",
+            [match_id],
+        ).fetchone()[0]
+        > 0
+    )
+
+    use_court = has_court
+    use_contrastive = formation_clf is not None
+
+    # Determine defending side from court_x averages (rule-based and contrastive)
     defending_left: dict[str, bool] = {}
-    if len(side_row) == 2:
-        teams_by_x = sorted(side_row, key=lambda r: r[1])
-        defending_left[teams_by_x[0][0]] = True
-        defending_left[teams_by_x[1][0]] = False
-    else:
-        # Fallback: can't determine sides
-        for team, _ in side_row:
-            defending_left[team] = True
+    if use_court and has_team_labels:
+        side_row = conn.execute(
+            """
+            SELECT team, AVG(court_x) AS avg_x
+            FROM players
+            WHERE match_id = ? AND team IN ('A', 'B') AND court_x IS NOT NULL
+            GROUP BY team
+            """,
+            [match_id],
+        ).fetchall()
+        if len(side_row) == 2:
+            teams_by_x = sorted(side_row, key=lambda r: r[1])
+            defending_left[teams_by_x[0][0]] = True
+            defending_left[teams_by_x[1][0]] = False
+        else:
+            for team, _ in side_row:
+                defending_left[team] = True
+
+    # Determine which frames and teams to process
+    coord_col = "court_x" if use_court else "pixel_foot_x"
+    team_filter = "AND team IN ('A', 'B')" if has_team_labels else ""
 
     frame_ids = conn.execute(
-        """
-        SELECT DISTINCT frame_id
-        FROM players
-        WHERE match_id = ? AND court_x IS NOT NULL
+        f"""
+        SELECT DISTINCT frame_id FROM players
+        WHERE match_id = ? AND {coord_col} IS NOT NULL {team_filter}
         ORDER BY frame_id
         """,
         [match_id],
     ).fetchall()
 
-    batch: list[tuple] = []
+    teams = ("A", "B") if has_team_labels else ("all",)
+
+    formation_batch: list[tuple] = []
+    emb_batch: list[tuple] = []
+
     for (frame_id,) in frame_ids:
         if int(frame_id) % _FORMATION_STRIDE != 0:
             continue
 
-        for team in ("A", "B"):
-            positions = conn.execute(
-                """
-                SELECT court_x, court_y FROM players
-                WHERE match_id = ? AND frame_id = ? AND team = ?
-                  AND on_court = TRUE AND court_x IS NOT NULL
-                """,
-                [match_id, frame_id, team],
-            ).fetchall()
+        for team in teams:
+            if team == "all":
+                team_clause = ""
+                team_params: list[object] = [match_id, frame_id]
+            else:
+                team_clause = "AND team = ?"
+                team_params = [match_id, frame_id, team]
 
-            label = formation_classifier.classify(
-                [(float(x), float(y)) for x, y in positions],
-                defending_left=defending_left.get(team, True),
-            )
-            batch.append((match_id, int(frame_id), team, label))
+            if use_court:
+                rows = conn.execute(
+                    f"""
+                    SELECT court_x, court_y FROM players
+                    WHERE match_id = ? AND frame_id = ? {team_clause}
+                      AND on_court = TRUE AND court_x IS NOT NULL
+                    """,
+                    team_params,
+                ).fetchall()
+                positions = [(float(x), float(y)) for x, y in rows]
+            else:
+                rows = conn.execute(
+                    f"""
+                    SELECT pixel_foot_x, pixel_foot_y FROM players
+                    WHERE match_id = ? AND frame_id = ? {team_clause}
+                      AND on_court = TRUE AND pixel_foot_x IS NOT NULL
+                    """,
+                    team_params,
+                ).fetchall()
+                positions = [(float(x), float(y)) for x, y in rows]
 
-        if len(batch) >= 1000:
-            conn.executemany("INSERT INTO formations VALUES (?,?,?,?)", batch)
+            if use_contrastive:
+                from ml.analysis.formation_contrastive import ContrastiveFormationClassifier
+
+                assert isinstance(formation_clf, ContrastiveFormationClassifier)
+                label = formation_clf.classify(positions, use_court=use_court)
+                emb = formation_clf.embed(positions, use_court=use_court)
+                emb_batch.append(
+                    (match_id, int(frame_id), team, label, float(emb[0]), float(emb[1]))
+                )
+            else:
+                label = formation_classifier.classify(
+                    positions if use_court else [],
+                    defending_left=defending_left.get(team, True),
+                )
+
+            formation_batch.append((match_id, int(frame_id), team, label))
+
+        if len(formation_batch) >= 1000:
+            conn.executemany("INSERT INTO formations VALUES (?,?,?,?)", formation_batch)
+            if emb_batch:
+                conn.executemany("INSERT INTO formation_embeddings VALUES (?,?,?,?,?,?)", emb_batch)
             conn.commit()
-            batch = []
+            formation_batch = []
+            emb_batch = []
 
-    if batch:
-        conn.executemany("INSERT INTO formations VALUES (?,?,?,?)", batch)
+    if formation_batch:
+        conn.executemany("INSERT INTO formations VALUES (?,?,?,?)", formation_batch)
+        if emb_batch:
+            conn.executemany("INSERT INTO formation_embeddings VALUES (?,?,?,?,?,?)", emb_batch)
         conn.commit()
 
 
@@ -307,6 +390,11 @@ def _detect_possession(
 
 def _clear_match(conn: duckdb.DuckDBPyConnection, match_id: str) -> None:
     """Remove any existing scoring results for this match so re-scoring is safe."""
-    for table in ("action_predictions", "formations", "possession_phases"):
+    for table in (
+        "action_predictions",
+        "formations",
+        "formation_embeddings",
+        "possession_phases",
+    ):
         conn.execute(f"DELETE FROM {table} WHERE match_id = ?", [match_id])
     conn.commit()

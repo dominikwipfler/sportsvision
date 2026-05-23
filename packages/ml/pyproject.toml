@@ -23,6 +23,7 @@ dev = [
 [project.scripts]
 wels-train = "ml.training.train:main"
 wels-score = "ml.cli:main"
+wels-formation-train = "ml.cli_formation:main"
 
 [build-system]
 requires = ["hatchling"]
