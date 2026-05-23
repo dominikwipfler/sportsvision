@@ -172,6 +172,7 @@ function generateMockAnalysis(): any {
   };
 }
 
+function getTeamColor(color: string): string {
   const colorMap: { [key: string]: string } = {
     'Rot': 'bg-red-500',
     'Blau': 'bg-blue-500',
@@ -181,7 +182,7 @@ function generateMockAnalysis(): any {
     'Schwarz': 'bg-gray-900'
   };
   return colorMap[color] || 'bg-gray-500';
-};
+}
 
 function StatusBadge({ status }: { status: MatchStatus }) {
   switch (status) {
