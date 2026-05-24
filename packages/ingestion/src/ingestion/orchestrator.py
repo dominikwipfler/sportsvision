@@ -131,7 +131,6 @@ class IngestionOrchestrator:
             max_goalkeepers=settings.max_goalkeepers,
             max_referees=settings.max_referees,
             max_field_players=settings.max_field_players,
-            max_coaches=settings.max_coaches,
         )
 
     def run(
