@@ -27,7 +27,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Train contrastive formation encoder on DuckDB player data"
     )
-    parser.add_argument("--match-id", default=None, help="Restrict training to one match")
+    parser.add_argument(
+        "--match-id",
+        default=None,
+        help="Restrict training to one match (legacy, use --match-ids for multiple)",
+    )
+    parser.add_argument(
+        "--match-ids",
+        nargs="+",
+        default=None,
+        metavar="MATCH_ID",
+        help="Restrict training to specific matches (space-separated list)",
+    )
     parser.add_argument("--epochs", type=int, default=200, help="Training epochs (default: 200)")
     parser.add_argument("--batch-size", type=int, default=64, help="Batch size (default: 64)")
     parser.add_argument(
@@ -47,10 +58,16 @@ def main() -> None:
     checkpoint_path = settings.models_dir / "formation_encoder.pt"
 
     logger.info("Loading formation samples from %s", settings.duckdb_path)
+    # --match-ids takes precedence over --match-id
+    if args.match_ids:
+        filter_id: str | list[str] | None = args.match_ids
+    else:
+        filter_id = args.match_id
+
     conn = open_readonly(settings.duckdb_path)
     samples = load_formation_samples(
         conn,
-        match_id=args.match_id,
+        match_id=filter_id,
         min_players=args.min_players,
         stride=args.stride,
     )

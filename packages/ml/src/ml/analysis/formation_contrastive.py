@@ -35,7 +35,7 @@ from ml.models.formation_encoder import SimCLRFormation
 logger = logging.getLogger(__name__)
 
 MIN_PLAYERS = 4
-_FORMATION_LABELS = ["6-0", "5-1", "4-2", "attack", "transition"]
+_FORMATION_LABELS = ["6-0", "5-1", "4-2", "3-2-1", "3-3", "attack", "transition"]
 
 
 def _load_model(checkpoint_path: Path, device: str = "cpu") -> SimCLRFormation:
@@ -96,6 +96,20 @@ def _synthetic_4_2() -> np.ndarray:
     return np.column_stack([xs, ys]).astype(np.float32)
 
 
+def _synthetic_3_2_1() -> np.ndarray:
+    """Three back + two mid + one presser."""
+    xs = np.concatenate([np.full(3, -0.1), np.full(2, 0.05), [0.2]])
+    ys = np.concatenate([np.linspace(-0.3, 0.3, 3), np.array([-0.15, 0.15]), [0.0]])
+    return np.column_stack([xs, ys]).astype(np.float32)
+
+
+def _synthetic_3_3() -> np.ndarray:
+    """Three back + three forward defenders."""
+    xs = np.concatenate([np.full(3, -0.1), np.full(3, 0.1)])
+    ys = np.concatenate([np.linspace(-0.25, 0.25, 3), np.linspace(-0.25, 0.25, 3)])
+    return np.column_stack([xs, ys]).astype(np.float32)
+
+
 def _synthetic_attack() -> np.ndarray:
     """Players spread in front (simulates attacking positions)."""
     xs = np.random.uniform(0.1, 0.45, 6)
@@ -114,6 +128,8 @@ _SYNTHETIC_GENERATORS = {
     "6-0": _synthetic_6_0,
     "5-1": _synthetic_5_1,
     "4-2": _synthetic_4_2,
+    "3-2-1": _synthetic_3_2_1,
+    "3-3": _synthetic_3_3,
     "attack": _synthetic_attack,
     "transition": _synthetic_transition,
 }

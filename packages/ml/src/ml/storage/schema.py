@@ -48,7 +48,6 @@ CREATE TABLE IF NOT EXISTS possession_phases (
     end_frame     INTEGER NOT NULL,
     start_time_s  DOUBLE  NOT NULL,
     end_time_s    DOUBLE  NOT NULL,
-    duration_s    DOUBLE  NOT NULL GENERATED ALWAYS AS (end_time_s - start_time_s) VIRTUAL,
     PRIMARY KEY (match_id, phase_id)
 );
 

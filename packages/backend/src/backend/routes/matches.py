@@ -157,6 +157,65 @@ def update_match(match_id: str, body: MatchPatch) -> dict:
     return {"ok": True}
 
 
+@router.delete("/matches/{match_id}", status_code=200)
+def delete_match(match_id: str) -> dict:
+    """
+    Remove a match from the UI.
+
+    Deletes: output video, status/meta sidecar files, and the input video if it
+    was uploaded via the frontend (lives in DATA_INPUT_VIDEOS).
+
+    The bulk tracking data (frames, players, formations, …) is kept in DuckDB —
+    it took significant compute to generate and is small compared to video files.
+    Only the matches row itself is removed so the entry no longer appears in the list.
+    """
+    import duckdb as _duckdb
+
+    from backend.meta import META_DIR
+    from backend.routes.upload import DATA_INPUT_VIDEOS, DATA_OUTPUT_VIDEOS
+    from backend.status import STATUS_DIR
+
+    rows = query_duckdb("SELECT video_path FROM matches WHERE match_id = ?", [match_id])
+    if not rows:
+        raise HTTPException(status_code=404, detail=f"Match '{match_id}' not found")
+
+    stored_video_path = rows[0]["video_path"]
+    db_path = Path(settings.duckdb_path)
+
+    # Remove only the matches row so the entry disappears from the list
+    conn = _duckdb.connect(str(db_path))
+    try:
+        conn.execute("DELETE FROM matches WHERE match_id = ?", [match_id])
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Output annotated video
+    output_video = DATA_OUTPUT_VIDEOS / f"{match_id}_annotated.mp4"
+    if output_video.exists():
+        output_video.unlink()
+
+    # Status file
+    status_file = STATUS_DIR / f"{match_id}.status"
+    if status_file.exists():
+        status_file.unlink()
+
+    # Meta JSON
+    meta_file = META_DIR / f"{match_id}.json"
+    if meta_file.exists():
+        meta_file.unlink()
+
+    # Input video — only delete if it was uploaded via the frontend (lives inside DATA_INPUT_VIDEOS)
+    abs_video = get_absolute_video_path(stored_video_path)
+    try:
+        if abs_video.exists() and abs_video.is_relative_to(DATA_INPUT_VIDEOS):
+            abs_video.unlink()
+    except ValueError:
+        pass
+
+    return {"ok": True, "deleted": match_id}
+
+
 @router.get("/matches/{match_id}/stats")
 def get_match_stats(match_id: str):
     """Returns real tracking statistics for a completed match."""

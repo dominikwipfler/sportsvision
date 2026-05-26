@@ -46,7 +46,7 @@ class FormationSample:
 
 def load_formation_samples(
     conn: duckdb.DuckDBPyConnection,
-    match_id: str | None = None,
+    match_id: str | list[str] | None = None,
     min_players: int = 4,
     stride: int = 1,
 ) -> list[FormationSample]:
@@ -55,15 +55,24 @@ def load_formation_samples(
 
     Args:
         conn:         Read-only or writable DuckDB connection.
-        match_id:     Restrict to one match (None = all matches).
+        match_id:     Restrict to one match (str), multiple matches (list of str),
+                      or None for all matches.
         min_players:  Minimum valid players per snapshot; smaller frames skipped.
         stride:       Only keep every Nth frame (e.g. stride=5 → 5 fps at 25 fps video).
 
     Returns:
         List of FormationSample objects ready for FormationDataset.
     """
-    where_match = "AND p.match_id = ?" if match_id else ""
-    params: list[object] = [match_id] if match_id else []
+    if isinstance(match_id, list):
+        placeholders = ", ".join("?" * len(match_id))
+        where_match = f"AND p.match_id IN ({placeholders})"
+        params: list[object] = list(match_id)
+    elif match_id is not None:
+        where_match = "AND p.match_id = ?"
+        params = [match_id]
+    else:
+        where_match = ""
+        params = []
 
     # Prefer court coordinates; fall back to normalized pixel coordinates.
     # We compute both and select at Python level after checking NULL coverage.

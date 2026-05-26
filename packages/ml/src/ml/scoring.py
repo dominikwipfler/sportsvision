@@ -300,10 +300,11 @@ def _classify_formations(
 
                 assert isinstance(formation_clf, ContrastiveFormationClassifier)
                 label = formation_clf.classify(positions, use_court=use_court)
-                emb = formation_clf.embed(positions, use_court=use_court)
-                emb_batch.append(
-                    (match_id, int(frame_id), team, label, float(emb[0]), float(emb[1]))
-                )
+                if label != "unknown":
+                    emb = formation_clf.embed(positions, use_court=use_court)
+                    emb_batch.append(
+                        (match_id, int(frame_id), team, label, float(emb[0]), float(emb[1]))
+                    )
             else:
                 label = formation_classifier.classify(
                     positions if use_court else [],

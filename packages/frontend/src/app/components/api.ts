@@ -68,6 +68,23 @@ export async function fetchMatchStats(matchId: string): Promise<MatchStats | nul
   return promise;
 }
 
+export interface FormationSummary {
+  team: string;
+  formations: Record<string, number>;
+  dominant: string;
+}
+
+export async function fetchFormationSummary(matchId: string): Promise<FormationSummary[] | null> {
+  const res = await fetch(`${BASE}/api/v1/matches/${matchId}/formation-summary`);
+  if (!res.ok) return null;
+  return res.json() as Promise<FormationSummary[]>;
+}
+
+export async function deleteMatch(matchId: string): Promise<void> {
+  const res = await fetch(`${BASE}/api/v1/matches/${matchId}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Fehler beim Löschen');
+}
+
 export async function patchMatch(
   matchId: string,
   data: { display_name?: string; team_a_name?: string; team_b_name?: string },

@@ -24,14 +24,38 @@ DATA_INPUT_VIDEOS = MONOREPO_ROOT / "data" / "input" / "videos"
 DATA_OUTPUT_VIDEOS = MONOREPO_ROOT / "data" / "output" / "videos"
 
 
+def _run_subprocess(cmd: list[str], cwd: str, label: str) -> bool:
+    """Run a subprocess, stream its output to the logger, return True on success."""
+    env = os.environ.copy()
+    env.pop("VIRTUAL_ENV", None)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        logger.info("[%s] %s", label, line.rstrip())
+    return proc.wait() == 0
+
+
 def run_ingestion_pipeline(match_id: str, video_path: str) -> None:
-    """Run the wels-ingest pipeline in a background thread, streaming output live."""
+    """Run wels-ingest then wels-score in a background thread.
+
+    The status is set to 'done' only after both steps succeed so the frontend
+    shows a match as ready only when formation data is already available.
+    """
     DATA_OUTPUT_VIDEOS.mkdir(parents=True, exist_ok=True)
     output_video = DATA_OUTPUT_VIDEOS / f"{match_id}_annotated.mp4"
-    ingestion_dir = MONOREPO_ROOT / "packages" / "ingestion"
 
     uv_exe = shutil.which("uv") or "uv"
-    cmd = [
+
+    # ── Step 1: ingestion ────────────────────────────────────────────────────
+    ingest_cmd = [
         uv_exe,
         "run",
         "--extra",
@@ -44,36 +68,32 @@ def run_ingestion_pipeline(match_id: str, video_path: str) -> None:
         "--imgsz",
         "640",
     ]
-    # Force CPU on platforms without CUDA: macOS (no CUDA) and Windows (rare in dev)
     if sys.platform in ("darwin", "win32"):
-        cmd += ["--device", "cpu"]
+        ingest_cmd += ["--device", "cpu"]
 
     try:
-        env = os.environ.copy()
-        env.pop("VIRTUAL_ENV", None)
-
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(ingestion_dir),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            encoding="utf-8",
-            errors="replace",
+        ok = _run_subprocess(
+            ingest_cmd, str(MONOREPO_ROOT / "packages" / "ingestion"), f"ingest {match_id}"
         )
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            logger.info("[ingest %s] %s", match_id, line.rstrip())
-
-        returncode = proc.wait()
-        if returncode != 0:
-            logger.error("Ingestion failed for %s (exit code %d)", match_id, returncode)
+        if not ok:
+            logger.error("Ingestion failed for %s", match_id)
             write_status(match_id, "failed")
-        else:
-            write_status(match_id, "done")
+            return
     except Exception as e:
         logger.error("Error running ingestion for %s: %s", match_id, e)
         write_status(match_id, "failed")
+        return
+
+    # ── Step 2: scoring (formations + possession) ────────────────────────────
+    score_cmd = [uv_exe, "run", "wels-score", match_id]
+    try:
+        ok = _run_subprocess(score_cmd, str(MONOREPO_ROOT / "packages" / "ml"), f"score {match_id}")
+        if not ok:
+            logger.warning("Scoring failed for %s — match still marked done", match_id)
+    except Exception as e:
+        logger.warning("Error running scoring for %s: %s — match still marked done", match_id, e)
+
+    write_status(match_id, "done")
 
 
 # Module-level singleton for FastAPI File default

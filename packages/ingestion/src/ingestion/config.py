@@ -11,9 +11,9 @@ class IngestionSettings(BaseSettings):
     model_config = {"env_prefix": "WELS_"}
 
     # Model identifiers — resolved against models_dir if not absolute paths
-    detection_model: str = "ingestion/player_detection.pt"
-    ball_model: str = "ingestion/ball_detection.pt"  # custom single-class handball ball model
-    court_model: str = "ingestion/court_detection.pt"  # YOLO-Pose court keypoint model
+    detection_model: str = "player_detection.pt"
+    ball_model: str = "ball_detection.pt"  # custom single-class handball ball model
+    court_model: str = "court_detection.pt"  # YOLO-Pose court keypoint model
 
     # Detection thresholds
     detection_confidence: float = 0.3
@@ -51,6 +51,11 @@ class IngestionSettings(BaseSettings):
 
     # How many frames to accumulate before fitting the team classifier
     team_warmup_frames: int = 150
+
+    # Process every Nth frame in Phase 2 (stride=2 → half the frames, 2x faster).
+    # frame_id in DuckDB still reflects the original video frame number so
+    # timestamps and velocity computations remain correct.
+    frame_stride: int = 1
 
 
 settings = IngestionSettings()

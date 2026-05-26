@@ -191,15 +191,22 @@ class IngestionOrchestrator:
                 video_writer = None
                 annotator = None
 
-        logger.info("Phase 2: full pipeline (%d total frames)", meta.total_frames)
+        stride = settings.frame_stride
+        processed = meta.total_frames // stride
+        logger.info(
+            "Phase 2: full pipeline (%d total frames, stride=%d → ~%d processed)",
+            meta.total_frames,
+            stride,
+            processed,
+        )
         with FrameWriter(conn, match_id) as writer:
-            for vf in iter_frames(video_path):
+            for vf in iter_frames(video_path, stride=stride):
                 frame_state = self._process_frame(vf.frame, vf.frame_id, vf.timestamp_s)
                 writer.write(frame_state)
                 if video_writer is not None and annotator is not None:
                     video_writer.write(annotator.annotate(vf.frame, frame_state))
 
-                if vf.frame_id % 1 == 0:
+                if vf.frame_id % 100 == 0:
                     logger.info("  frame %d / %d", vf.frame_id, vf.total_frames)
 
         if video_writer is not None:

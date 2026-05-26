@@ -4,7 +4,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
 import { motion } from 'motion/react';
 import { useState, useEffect, useRef } from 'react';
-import { fetchMatchStats, patchMatch, MatchStats } from './api';
+import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary } from './api';
 
 function formatDuration(seconds: number): string {
   const h = Math.floor(seconds / 3600);
@@ -305,6 +305,7 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
 
 export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsProps) {
   const [realStats, setRealStats] = useState<MatchStats | null>(null);
+  const [formationSummary, setFormationSummary] = useState<FormationSummary[] | null>(null);
   const [displayName, setDisplayName] = useState(videoName);
   const [teamAName, setTeamAName] = useState(data.teamAName || 'Team A');
   const [teamBName, setTeamBName] = useState(data.teamBName || 'Team B');
@@ -313,6 +314,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     if (!matchId) return;
     let cancelled = false;
     fetchMatchStats(matchId).then(d => { if (!cancelled && d) setRealStats(d); }).catch(() => {});
+    fetchFormationSummary(matchId).then(d => { if (!cancelled && d) setFormationSummary(d); }).catch(() => {});
     return () => { cancelled = true; };
   }, [matchId]);
 
@@ -808,32 +810,96 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   <Shield className="w-6 h-6 text-sky-600" />
                   Klassifizierte Abwehrformationen
                 </h3>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  {data.defensiveFormations.map((formation, index) => (
-                    <motion.div
-                      key={index}
-                      className="p-6 rounded-xl border-2 border-sky-200 bg-gradient-to-br from-sky-50 to-white hover:shadow-lg transition-all"
-                      initial={{ opacity: 0, scale: 0.9 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      transition={{ delay: index * 0.1 }}
-                    >
-                      <div className="text-center">
-                        <div className="text-4xl font-bold text-sky-700 mb-2">{formation.formation}</div>
-                        <div className="text-gray-600 mb-4">Formation</div>
-                        <div className="space-y-2">
-                          <div className="flex justify-between items-center">
-                            <span className="text-sm text-gray-600">Häufigkeit:</span>
-                            <Badge className="bg-sky-600">{formation.frequency}x</Badge>
-                          </div>
-                          <div className="flex justify-between items-center">
-                            <span className="text-sm text-gray-600">Erfolgsquote:</span>
-                            <Badge className="bg-green-600">{formation.successRate}%</Badge>
+                {formationSummary && formationSummary.length > 0 ? (
+                  <div className="space-y-8">
+                    {formationSummary.map((teamSummary) => {
+                      const entries = Object.entries(teamSummary.formations)
+                        .sort(([, a], [, b]) => b - a);
+                      const total = entries.reduce((s, [, c]) => s + c, 0);
+                      const teamLabel = teamSummary.team === 'A' ? teamAName : teamSummary.team === 'B' ? teamBName : `Team ${teamSummary.team}`;
+                      const headerClass = teamSummary.team === 'A' ? 'text-red-600' : 'text-blue-600';
+                      return (
+                        <div key={teamSummary.team}>
+                          <h4 className={`text-lg font-bold mb-4 ${headerClass}`}>{teamLabel}</h4>
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            {entries.map(([label, count], index) => {
+                              const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+                              const isDominant = label === teamSummary.dominant;
+                              return (
+                                <motion.div
+                                  key={label}
+                                  className={`p-6 rounded-xl border-2 ${isDominant ? 'border-sky-400 bg-gradient-to-br from-sky-100 to-white' : 'border-sky-200 bg-gradient-to-br from-sky-50 to-white'} hover:shadow-lg transition-all`}
+                                  initial={{ opacity: 0, scale: 0.9 }}
+                                  animate={{ opacity: 1, scale: 1 }}
+                                  transition={{ delay: index * 0.1 }}
+                                >
+                                  <div className="text-center">
+                                    <div className="text-4xl font-bold text-sky-700 mb-1">{label}</div>
+                                    <div className="text-gray-600 mb-3">Formation</div>
+                                    {isDominant && (
+                                      <Badge className="bg-sky-600 mb-3">Dominant</Badge>
+                                    )}
+                                    <div className="space-y-2">
+                                      <div className="flex justify-between items-center">
+                                        <span className="text-sm text-gray-600">Häufigkeit:</span>
+                                        <Badge className="bg-sky-600">{count}x</Badge>
+                                      </div>
+                                      <div className="flex justify-between items-center">
+                                        <span className="text-sm text-gray-600">Anteil:</span>
+                                        <Badge className="bg-green-600">{pct}%</Badge>
+                                      </div>
+                                      <div className="mt-2">
+                                        <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
+                                          <div
+                                            className="h-full bg-gradient-to-r from-sky-500 to-sky-600 rounded-full"
+                                            style={{ width: `${pct}%` }}
+                                          />
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </motion.div>
+                              );
+                            })}
                           </div>
                         </div>
-                      </div>
-                    </motion.div>
-                  ))}
-                </div>
+                      );
+                    })}
+                  </div>
+                ) : matchId ? (
+                  <div className="flex flex-col items-center justify-center py-16 text-gray-500">
+                    <Shield className="w-12 h-12 mb-4 opacity-30" />
+                    <p className="text-lg font-medium">Keine Formationsdaten verfügbar</p>
+                    <p className="text-sm mt-2">Führe <code className="bg-gray-100 px-1 rounded">wels-score {matchId}</code> aus, um Formationen zu analysieren.</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    {data.defensiveFormations.map((formation, index) => (
+                      <motion.div
+                        key={index}
+                        className="p-6 rounded-xl border-2 border-sky-200 bg-gradient-to-br from-sky-50 to-white hover:shadow-lg transition-all"
+                        initial={{ opacity: 0, scale: 0.9 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        transition={{ delay: index * 0.1 }}
+                      >
+                        <div className="text-center">
+                          <div className="text-4xl font-bold text-sky-700 mb-2">{formation.formation}</div>
+                          <div className="text-gray-600 mb-4">Formation</div>
+                          <div className="space-y-2">
+                            <div className="flex justify-between items-center">
+                              <span className="text-sm text-gray-600">Häufigkeit:</span>
+                              <Badge className="bg-sky-600">{formation.frequency}x</Badge>
+                            </div>
+                            <div className="flex justify-between items-center">
+                              <span className="text-sm text-gray-600">Erfolgsquote:</span>
+                              <Badge className="bg-green-600">{formation.successRate}%</Badge>
+                            </div>
+                          </div>
+                        </div>
+                      </motion.div>
+                    ))}
+                  </div>
+                )}
               </div>
             </Card>
           </TabsContent>

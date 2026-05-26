@@ -1,9 +1,9 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'motion/react';
-import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pencil, X } from 'lucide-react';
+import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pencil, X, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
 import logoImg from '../../imports/Logo.png';
-import { fetchMatches, fetchMatchStats, patchMatch, MatchMeta, MatchStatus } from './api';
+import { fetchMatches, fetchMatchStats, patchMatch, deleteMatch, MatchMeta, MatchStatus } from './api';
 
 
 interface DashboardProps {
@@ -298,6 +298,27 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
     },
     [loadMatches],
   );
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const handleDelete = useCallback(async (matchId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (confirmDeleteId !== matchId) {
+      setConfirmDeleteId(matchId);
+      return;
+    }
+    setDeletingId(matchId);
+    setConfirmDeleteId(null);
+    try {
+      await deleteMatch(matchId);
+      setMatches(prev => prev.filter(m => m.id !== matchId));
+    } catch {
+      loadMatches().then(updated => setMatches(updated)).catch(() => {});
+    } finally {
+      setDeletingId(null);
+    }
+  }, [confirmDeleteId, loadMatches]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'date' | 'name'>('date');
@@ -598,6 +619,32 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
                     Verarbeitung fehlgeschlagen
                   </div>
                 )}
+
+                {/* Delete */}
+                <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-end">
+                  {confirmDeleteId === match.id ? (
+                    <span className="flex items-center gap-2 text-sm" onClick={e => e.stopPropagation()}>
+                      <span className="text-gray-600">Wirklich löschen?</span>
+                      <button
+                        onClick={e => handleDelete(match.id, e)}
+                        className="text-red-600 font-semibold hover:text-red-700"
+                      >Ja</button>
+                      <button
+                        onClick={e => { e.stopPropagation(); setConfirmDeleteId(null); }}
+                        className="text-gray-500 hover:text-gray-700"
+                      >Nein</button>
+                    </span>
+                  ) : (
+                    <button
+                      onClick={e => handleDelete(match.id, e)}
+                      disabled={deletingId === match.id}
+                      title="Match löschen"
+                      className="p-1.5 rounded-lg text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-40"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
             </motion.div>
             );
