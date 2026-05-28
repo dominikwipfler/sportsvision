@@ -51,6 +51,9 @@ data/models/
 # Scripts logs
 scripts/*.log
 
+# Claude Code local settings (machine-specific, not for other devs)
+.claude/settings.local.json
+
 # other
 .stfolder
 .stignore
