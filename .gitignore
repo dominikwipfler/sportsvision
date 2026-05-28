@@ -48,6 +48,9 @@ site/
 data/*.duckdb
 data/models/
 
+# Scripts logs
+scripts/*.log
+
 # other
 .stfolder
 .stignore
