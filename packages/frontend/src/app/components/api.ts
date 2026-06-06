@@ -80,6 +80,34 @@ export async function fetchFormationSummary(matchId: string): Promise<FormationS
   return res.json() as Promise<FormationSummary[]>;
 }
 
+export interface FormationScene {
+  scene_id: number;
+  team: string;
+  formation: string;
+  start_frame: number;
+  end_frame: number;
+  start_time_s: number;
+  end_time_s: number;
+}
+
+export async function fetchFormationScenes(
+  matchId: string,
+  team?: string,
+  formation?: string,
+): Promise<FormationScene[]> {
+  const params = new URLSearchParams();
+  if (team) params.set('team', team);
+  if (formation) params.set('formation', formation);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  try {
+    const res = await fetch(`${BASE}/api/v1/matches/${matchId}/formation-scenes${qs}`);
+    if (!res.ok) return [];
+    return res.json() as Promise<FormationScene[]>;
+  } catch {
+    return [];
+  }
+}
+
 export async function deleteMatch(matchId: string): Promise<void> {
   const res = await fetch(`${BASE}/api/v1/matches/${matchId}`, { method: 'DELETE' });
   if (!res.ok) throw new Error('Fehler beim Löschen');

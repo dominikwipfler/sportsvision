@@ -64,6 +64,7 @@ nav:
   - ML:
       - Overview: ml/overview.md
       - Training: ml/training.md
+      - Contrastive Formation: contrastive_formation_guide.md
   - Backend:
       - Overview: backend/overview.md
       - API Reference: backend/api.md

@@ -33,7 +33,8 @@ def query_duckdb(query: str, params: list[Any] | None = None) -> list[dict[str, 
         cursor = conn.execute(query, params or [])
         cols = [desc[0] for desc in cursor.description]
         return [dict(zip(cols, row, strict=True)) for row in cursor.fetchall()]
-    except duckdb.IOException:
+    except (duckdb.IOException, duckdb.CatalogException):
+        # CatalogException: table doesn't exist yet (old DB before re-scoring)
         return []
     finally:
         conn.close()

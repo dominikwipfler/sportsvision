@@ -5,7 +5,7 @@ from pathlib import Path
 
 import cv2
 from fastapi import APIRouter, HTTPException, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from backend.config import settings
@@ -294,6 +294,31 @@ def get_match_stats(match_id: str):
             for r in ps_rows
         ],
     }
+
+
+@router.get("/matches/{match_id}/video")
+def stream_match_video(match_id: str) -> FileResponse:
+    """
+    Stream the match video with HTTP range-request support for frontend seeking.
+
+    Prefers the annotated output video (with player overlays); falls back to the
+    original uploaded video. Used by the formation scene player in the frontend.
+    """
+    from backend.routes.upload import DATA_OUTPUT_VIDEOS
+
+    annotated = DATA_OUTPUT_VIDEOS / f"{match_id}_annotated.mp4"
+    if annotated.exists():
+        return FileResponse(path=str(annotated), media_type="video/mp4")
+
+    rows = query_duckdb("SELECT video_path FROM matches WHERE match_id = ?", [match_id])
+    if not rows:
+        raise HTTPException(status_code=404, detail="Match not found")
+
+    video_path = get_absolute_video_path(str(rows[0]["video_path"]))
+    if not video_path.exists():
+        raise HTTPException(status_code=404, detail="Video file not found")
+
+    return FileResponse(path=str(video_path), media_type="video/mp4")
 
 
 @router.get("/matches/{match_id}/thumbnail")

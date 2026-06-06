@@ -77,6 +77,24 @@ CREATE TABLE IF NOT EXISTS formation_embeddings (
 
 CREATE INDEX IF NOT EXISTS idx_formation_emb_match_frame
     ON formation_embeddings (match_id, frame_id);
+
+-- Continuous formation scenes: one row per uninterrupted sequence of the same
+-- formation label. Derived from the per-frame formations table after scoring.
+-- Short runs (< _MIN_SCENE_FRAMES actual frames) are excluded to filter noise.
+CREATE TABLE IF NOT EXISTS formation_scenes (
+    match_id      TEXT    NOT NULL,
+    scene_id      INTEGER NOT NULL,
+    team          TEXT    NOT NULL,
+    formation     TEXT    NOT NULL,
+    start_frame   INTEGER NOT NULL,
+    end_frame     INTEGER NOT NULL,
+    start_time_s  DOUBLE  NOT NULL,
+    end_time_s    DOUBLE  NOT NULL,
+    PRIMARY KEY (match_id, scene_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_formation_scenes_match
+    ON formation_scenes (match_id, formation, team);
 """
 
 
