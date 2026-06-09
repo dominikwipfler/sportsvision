@@ -71,4 +71,5 @@ nav:
   - Frontend:
       - Overview: frontend/overview.md
       - Components: frontend/components.md
+  - Deployment (Docker): deployment.md
   - Contributing: contributing.md

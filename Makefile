@@ -6,6 +6,7 @@
        test test-backend test-integration test-pipeline \
        explore-db \
        docs docs-build \
+       auth \
        stop clean
 
 MOON_VERSION     := latest
@@ -140,6 +141,17 @@ docs:
 
 docs-build:
 	cd packages/backend && uv run mkdocs build -f ../../mkdocs.yml
+
+## Authenticate with Google Drive once to generate credentials/token.json.
+## Requires credentials/credentials.json (download from Google Cloud Console).
+## After this, docker compose up will download models automatically on first start.
+auth:
+	@mkdir -p credentials
+	@test -f credentials/credentials.json || \
+		{ echo "ERROR: credentials/credentials.json not found."; \
+		  echo "       Download it from Google Cloud Console and place it in credentials/."; \
+		  exit 1; }
+	@packages/backend/.venv/bin/python docker/auth.py
 
 clean:
 	@for pkg in $(PY_PACKAGES); do \

@@ -11,15 +11,13 @@ Key decisions made vs. POC:
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from ingestion.types import BoundingBox, Detection
 
-_REPO_ROOT = Path(__file__).resolve().parents[5]
-_TRACKER_YAML = str(_REPO_ROOT / "data" / "input" / "botsort.yaml")
+_TRACKER_YAML = "botsort.yaml"
 
 try:
     import ultralytics

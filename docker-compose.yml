@@ -1,0 +1,43 @@
+services:
+
+  # ── Backend (FastAPI + Uvicorn) ──────────────────────────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: packages/backend/Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      # Persist uploaded videos and DuckDB data between container restarts
+      - wels-data:/app/data
+      # Google Drive credentials for model download.
+      # Place credentials.json + token.json in a credentials/ directory next to
+      # this file.  Generate token.json locally first:
+      #   python scripts/download_models.py
+      - ./credentials:/app/credentials:ro
+    environment:
+      WELS_DEBUG: "false"
+      WELS_DEVICE: "cpu"  # change to "cuda" if the host has an NVIDIA GPU + nvidia-container-toolkit
+      WELS_TEAM_WARMUP_FRAMES: "10"  # reduce for CPU-only machines; increase to 150 on GPU
+    restart: unless-stopped
+
+  # ── Frontend (React, served by nginx) ────────────────────────────────────
+  frontend:
+    build:
+      context: .
+      dockerfile: packages/frontend/Dockerfile
+      args:
+        # VITE_BACKEND_URL is baked into the JS bundle at build time.
+        # This URL is called by the browser, so use the host-side address.
+        # If running on a remote machine, change this to http://<host-ip>:8000
+        VITE_BACKEND_URL: http://localhost:8000
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  wels-data:
+    driver: local

@@ -95,6 +95,34 @@ make dev
 | Frontend | http://localhost:3000 |
 | Docs | http://localhost:8080 |
 
+## Running with Docker
+
+No local Python/Node setup needed — just Docker and a Google account with access to the shared model folder.
+
+**One-time setup (per machine)**
+
+1. [Enable the Google Drive API](https://console.cloud.google.com) and create an OAuth 2.0 Desktop client credential. Save the downloaded file as `credentials/credentials.json`.
+2. Authenticate and generate a token:
+   ```bash
+   make setup-backend   # installs the Python venv used for auth
+   make auth            # opens browser once, saves credentials/token.json
+   ```
+
+**Start the platform**
+
+```bash
+docker compose up --build
+```
+
+| Service | URL |
+|---------|-----|
+| Frontend | http://localhost:3000 |
+| Backend API | http://localhost:8000 |
+
+On first start the backend downloads the YOLO model weights from Google Drive automatically. Subsequent restarts are instant (files are cached on the `wels-data` volume).
+
+See [docs/deployment.md](docs/deployment.md) for the full guide including GPU setup and troubleshooting.
+
 ## Processing a match video
 
 ```bash

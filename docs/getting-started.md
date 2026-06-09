@@ -29,7 +29,13 @@ cd packages/ingestion && uv sync
 cd packages/ml && uv sync
 ```
 
-## Running the web platform
+## Running with Docker
+
+The quickest way to run the full platform is via Docker Compose.
+See **[Deployment (Docker)](deployment.md)** for the complete setup guide
+including Google Drive model download.
+
+## Running the web platform (local dev)
 
 ```bash
 make dev

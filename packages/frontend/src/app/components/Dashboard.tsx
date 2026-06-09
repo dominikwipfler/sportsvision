@@ -185,7 +185,7 @@ function generateMockAnalysis(teamAName = 'Team A', teamBName = 'Team B'): any {
   };
 }
 
-function getTeamColor(color: string): string {
+const getTeamColor = (color: string): string => {
   const colorMap: { [key: string]: string } = {
     'Rot': 'bg-red-500',
     'Blau': 'bg-blue-500',

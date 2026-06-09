@@ -61,3 +61,8 @@ local-workspace/
 
 data/
 .mycelium/
+
+# Google Drive credentials — never commit
+credentials/**
+credentials.json
+token.json
