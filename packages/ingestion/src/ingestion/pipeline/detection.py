@@ -53,7 +53,7 @@ class PersonDetector:
 
     def detect(self, frame: np.ndarray) -> list[Detection]:  # type: ignore[type-arg]
         """
-        Run YOLO11 + ByteTrack on one frame.
+        Run Model + Tracker on one frame.
 
         Returns tracked player detections sorted by confidence descending.
         track_id is stable across frames via ByteTrack; -1 if tracking is lost.

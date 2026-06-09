@@ -31,10 +31,16 @@ from ml.analysis.possession import PossessionPhase, detect_phases
 from ml.config import MLSettings
 from ml.storage.schema import connect
 
+_FORMATION_ENCODER_CHECKPOINT = "formation_encoder.pt"
+
 logger = logging.getLogger(__name__)
 
 # Score every Nth frame for formations (formations change slowly — no need per-frame)
 _FORMATION_STRIDE = 5
+
+# Minimum actual-video-frame span for a formation run to be recorded as a scene.
+# At 25 fps with stride 5: 25 frames ≈ 1 second minimum.
+_MIN_SCENE_FRAMES = 25
 
 
 class MatchScorer:
@@ -67,6 +73,21 @@ class MatchScorer:
                 checkpoint_path,
             )
 
+        # Contrastive formation encoder is optional
+        self._formation_clf = None
+        enc_path = settings.models_dir / _FORMATION_ENCODER_CHECKPOINT
+        if enc_path.exists():
+            from ml.analysis.formation_contrastive import ContrastiveFormationClassifier
+
+            self._formation_clf = ContrastiveFormationClassifier.from_checkpoint(enc_path)
+            logger.info("Loaded formation encoder from %s", enc_path)
+        else:
+            logger.info(
+                "No formation encoder checkpoint found at %s — "
+                "falling back to rule-based formation classifier",
+                enc_path,
+            )
+
     def score(self, match_id: str) -> None:
         """Score one match and write all output tables."""
         conn = connect(self._settings.duckdb_path)
@@ -89,7 +110,10 @@ class MatchScorer:
             logger.info("Step 1/3: action predictions — skipped (no checkpoint)")
 
         logger.info("Step 2/3: formation classification")
-        _classify_formations(conn, match_id)
+        _classify_formations(conn, match_id, self._formation_clf)
+
+        logger.info("Step 2b/3: formation scene aggregation")
+        _aggregate_formation_scenes(conn, match_id, fps)
 
         logger.info("Step 3/3: possession phases")
         _detect_possession(conn, match_id, fps, self._settings)
@@ -179,69 +203,244 @@ def _insert_predictions(
 def _classify_formations(
     conn: duckdb.DuckDBPyConnection,
     match_id: str,
+    formation_clf: object = None,
 ) -> None:
-    """Write formations rows for both teams at every _FORMATION_STRIDE frames."""
-    # Determine which side each team defends by their average position
-    side_row = conn.execute(
-        """
-        SELECT team, AVG(court_x) AS avg_x
-        FROM players
-        WHERE match_id = ? AND team IN ('A', 'B') AND court_x IS NOT NULL
-        GROUP BY team
-        """,
-        [match_id],
-    ).fetchall()
+    """
+    Write formations rows for both teams at every _FORMATION_STRIDE frames.
 
-    # Team with lower avg_x defends the left goal (x=0)
-    defending_left: dict[str, bool] = {}
-    if len(side_row) == 2:
-        teams_by_x = sorted(side_row, key=lambda r: r[1])
-        defending_left[teams_by_x[0][0]] = True
-        defending_left[teams_by_x[1][0]] = False
-    else:
-        # Fallback: can't determine sides
-        for team, _ in side_row:
-            defending_left[team] = True
+    When a ContrastiveFormationClassifier is provided it is used instead of the
+    rule-based classifier. The contrastive model is robust to noisy homography
+    output because it was trained with augmentations simulating position errors.
+    """
+    has_court = (
+        conn.execute(
+            "SELECT COUNT(*) FROM players WHERE match_id = ? AND court_x IS NOT NULL",
+            [match_id],
+        ).fetchone()[0]
+        > 0
+    )
+
+    has_team_labels = (
+        conn.execute(
+            "SELECT COUNT(*) FROM players WHERE match_id = ? AND team IN ('A', 'B')",
+            [match_id],
+        ).fetchone()[0]
+        > 0
+    )
+
+    use_court = has_court
+    use_contrastive = formation_clf is not None
+
+    # Pre-load per-frame, per-team average court_x so defending_left can be
+    # determined dynamically per frame.  A global average would be wrong after
+    # the halftime side-switch: the team with lower global avg_x would always
+    # be marked as "defending left" even when they are attacking in the second
+    # half.
+    frame_team_avg_x: dict[tuple[int, str], float] = {}
+    if use_court and has_team_labels:
+        avg_rows = conn.execute(
+            """
+            SELECT frame_id, team, AVG(court_x) AS avg_x
+            FROM players
+            WHERE match_id = ? AND team IN ('A', 'B')
+              AND court_x IS NOT NULL AND on_court = TRUE
+            GROUP BY frame_id, team
+            """,
+            [match_id],
+        ).fetchall()
+        for fid, t, avg_x in avg_rows:
+            if avg_x is not None:
+                frame_team_avg_x[(int(fid), str(t))] = float(avg_x)
+
+    # Determine which frames and teams to process
+    coord_col = "court_x" if use_court else "pixel_foot_x"
+    team_filter = "AND team IN ('A', 'B')" if has_team_labels else ""
 
     frame_ids = conn.execute(
-        """
-        SELECT DISTINCT frame_id
-        FROM players
-        WHERE match_id = ? AND court_x IS NOT NULL
+        f"""
+        SELECT DISTINCT frame_id FROM players
+        WHERE match_id = ? AND {coord_col} IS NOT NULL {team_filter}
         ORDER BY frame_id
         """,
         [match_id],
     ).fetchall()
 
-    batch: list[tuple] = []
+    teams = ("A", "B") if has_team_labels else ("all",)
+
+    formation_batch: list[tuple] = []
+    emb_batch: list[tuple] = []
+
     for (frame_id,) in frame_ids:
         if int(frame_id) % _FORMATION_STRIDE != 0:
             continue
 
-        for team in ("A", "B"):
-            positions = conn.execute(
-                """
-                SELECT court_x, court_y FROM players
-                WHERE match_id = ? AND frame_id = ? AND team = ?
-                  AND on_court = TRUE AND court_x IS NOT NULL
-                """,
-                [match_id, frame_id, team],
-            ).fetchall()
+        for team in teams:
+            if team == "all":
+                team_clause = ""
+                team_params: list[object] = [match_id, frame_id]
+            else:
+                team_clause = "AND team = ?"
+                team_params = [match_id, frame_id, team]
 
-            label = formation_classifier.classify(
-                [(float(x), float(y)) for x, y in positions],
-                defending_left=defending_left.get(team, True),
-            )
-            batch.append((match_id, int(frame_id), team, label))
+            if use_court:
+                rows = conn.execute(
+                    f"""
+                    SELECT court_x, court_y FROM players
+                    WHERE match_id = ? AND frame_id = ? {team_clause}
+                      AND on_court = TRUE AND court_x IS NOT NULL
+                    """,
+                    team_params,
+                ).fetchall()
+                positions = [(float(x), float(y)) for x, y in rows]
+            else:
+                rows = conn.execute(
+                    f"""
+                    SELECT pixel_foot_x, pixel_foot_y FROM players
+                    WHERE match_id = ? AND frame_id = ? {team_clause}
+                      AND on_court = TRUE AND pixel_foot_x IS NOT NULL
+                    """,
+                    team_params,
+                ).fetchall()
+                positions = [(float(x), float(y)) for x, y in rows]
 
-        if len(batch) >= 1000:
-            conn.executemany("INSERT INTO formations VALUES (?,?,?,?)", batch)
+            if use_contrastive:
+                from ml.analysis.formation_contrastive import ContrastiveFormationClassifier
+
+                assert isinstance(formation_clf, ContrastiveFormationClassifier)
+                label = formation_clf.classify(positions, use_court=use_court)
+                if label != "unknown":
+                    emb = formation_clf.embed(positions, use_court=use_court)
+                    emb_batch.append(
+                        (match_id, int(frame_id), team, label, float(emb[0]), float(emb[1]))
+                    )
+            else:
+                # Determine defending side per frame: if the team's average
+                # court_x in this frame is < 20 m (left half) they defend left.
+                # This correctly handles the halftime side-switch.
+                if use_court and team != "all":
+                    avg_x = frame_team_avg_x.get((int(frame_id), str(team)), 20.0)
+                    team_defending_left = avg_x < 20.0
+                else:
+                    team_defending_left = True
+                label = formation_classifier.classify(
+                    positions if use_court else [],
+                    defending_left=team_defending_left,
+                )
+
+            formation_batch.append((match_id, int(frame_id), team, label))
+
+        if len(formation_batch) >= 1000:
+            conn.executemany("INSERT INTO formations VALUES (?,?,?,?)", formation_batch)
+            if emb_batch:
+                conn.executemany("INSERT INTO formation_embeddings VALUES (?,?,?,?,?,?)", emb_batch)
             conn.commit()
-            batch = []
+            formation_batch = []
+            emb_batch = []
 
-    if batch:
-        conn.executemany("INSERT INTO formations VALUES (?,?,?,?)", batch)
+    if formation_batch:
+        conn.executemany("INSERT INTO formations VALUES (?,?,?,?)", formation_batch)
+        if emb_batch:
+            conn.executemany("INSERT INTO formation_embeddings VALUES (?,?,?,?,?,?)", emb_batch)
         conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Step 2b — Formation scene aggregation
+# ---------------------------------------------------------------------------
+
+
+def _aggregate_formation_scenes(
+    conn: duckdb.DuckDBPyConnection,
+    match_id: str,
+    fps: float,
+    min_scene_frames: int = _MIN_SCENE_FRAMES,
+) -> None:
+    """
+    Aggregate consecutive formation-stable frames into scenes with timestamps.
+
+    Consecutive rows with the same team+formation are merged into one scene.
+    Runs shorter than min_scene_frames actual video frames are discarded.
+    "unknown" labels are never recorded as scenes.
+    """
+    rows = conn.execute(
+        """
+        SELECT frame_id, team, formation
+        FROM formations
+        WHERE match_id = ?
+        ORDER BY team, frame_id
+        """,
+        [match_id],
+    ).fetchall()
+
+    if not rows:
+        logger.info("  No formation data to aggregate into scenes")
+        return
+
+    scenes: list[tuple] = []
+    scene_id = 0
+
+    by_team: dict[str, list[tuple[int, str]]] = {}
+    for frame_id, team, formation in rows:
+        by_team.setdefault(str(team), []).append((int(frame_id), str(formation)))
+
+    for team in sorted(by_team.keys()):
+        team_rows = by_team[team]
+        if not team_rows:
+            continue
+
+        run_formation, run_start, run_end = team_rows[0][1], team_rows[0][0], team_rows[0][0]
+
+        for frame_id, formation in team_rows[1:]:
+            if formation != run_formation:
+                span = run_end - run_start + _FORMATION_STRIDE
+                if run_formation != "unknown" and span >= min_scene_frames:
+                    scenes.append(
+                        (
+                            match_id,
+                            scene_id,
+                            team,
+                            run_formation,
+                            run_start,
+                            run_end,
+                            round(run_start / fps, 3),
+                            round((run_end + _FORMATION_STRIDE) / fps, 3),
+                        )
+                    )
+                    scene_id += 1
+                run_formation, run_start, run_end = formation, frame_id, frame_id
+            else:
+                run_end = frame_id
+
+        # Flush the last run
+        span = run_end - run_start + _FORMATION_STRIDE
+        if run_formation != "unknown" and span >= min_scene_frames:
+            scenes.append(
+                (
+                    match_id,
+                    scene_id,
+                    team,
+                    run_formation,
+                    run_start,
+                    run_end,
+                    round(run_start / fps, 3),
+                    round((run_end + _FORMATION_STRIDE) / fps, 3),
+                )
+            )
+            scene_id += 1
+
+    if scenes:
+        conn.executemany(
+            """
+            INSERT INTO formation_scenes
+                (match_id, scene_id, team, formation,
+                 start_frame, end_frame, start_time_s, end_time_s)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            scenes,
+        )
+        conn.commit()
+
+    logger.info("  %d formation scenes aggregated", len(scenes))
 
 
 # ---------------------------------------------------------------------------
@@ -307,6 +506,12 @@ def _detect_possession(
 
 def _clear_match(conn: duckdb.DuckDBPyConnection, match_id: str) -> None:
     """Remove any existing scoring results for this match so re-scoring is safe."""
-    for table in ("action_predictions", "formations", "possession_phases"):
+    for table in (
+        "action_predictions",
+        "formations",
+        "formation_embeddings",
+        "formation_scenes",
+        "possession_phases",
+    ):
         conn.execute(f"DELETE FROM {table} WHERE match_id = ?", [match_id])
     conn.commit()

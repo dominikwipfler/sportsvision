@@ -16,12 +16,11 @@ from ingestion.visualization.court_viz import render_court
 
 _FONT = cv2.FONT_HERSHEY_SIMPLEX
 _TEAM_COLORS: dict[str, tuple[int, int, int]] = {
-    "A": (255, 100, 0),
-    "B": (0, 100, 255),
+    "A": (50, 50, 255),  # bright red (BGR)
+    "B": (255, 180, 0),  # bright blue (BGR)
     "player": (0, 255, 255),
-    "goalkeeper": (0, 180, 255),
-    "referee": (255, 180, 0),
-    "coach": (180, 255, 0),
+    "goalkeeper": (0, 200, 255),
+    "referee": (0, 255, 255),
     "unknown": (180, 180, 180),
 }
 _BALL_COLOR: tuple[int, int, int] = (0, 255, 255)

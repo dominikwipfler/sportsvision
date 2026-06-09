@@ -78,7 +78,10 @@ const processingSteps = [
 ];
 
 // Mock analysis data generator
-function generateMockAnalysis(): AnalysisData {
+function generateMockAnalysis(teamAName = 'Team A', teamBName = 'Team B'): AnalysisData {
+  const displayTeamAName = teamAName.trim() || 'Team A';
+  const displayTeamBName = teamBName.trim() || 'Team B';
+
   return {
     duration: 3247, // 54:07 minutes
     playersDetected: 14,
@@ -86,8 +89,8 @@ function generateMockAnalysis(): AnalysisData {
     successfulShots: 28,
     framesExtracted: 97410,
     ballDetectionRate: 94.3,
-    teamAName: 'Rot',
-    teamBName: 'Blau',
+    teamAName: displayTeamAName,
+    teamBName: displayTeamBName,
     possession: {
       teamA: 58,
       teamB: 42,
@@ -120,9 +123,9 @@ function generateMockAnalysis(): AnalysisData {
       { time: '02:34', type: 'goal', description: 'Tor durch Spieler #7 - Sprungwurf aus 8m' },
       { time: '05:12', type: 'save', description: 'Parade des Torwarts - Wurf von Spieler #13' },
       { time: '08:45', type: 'goal', description: 'Tor durch Spieler #21 - Durchbruch und Abschluss' },
-      { time: '12:23', type: 'penalty', description: '7-Meter für Team A - Foul erkannt' },
+      { time: '12:23', type: 'penalty', description: `7-Meter für ${displayTeamAName} - Foul erkannt` },
       { time: '15:56', type: 'goal', description: 'Tor durch Spieler #13 - Kempa-Trick erfolgreich' },
-      { time: '19:34', type: 'timeout', description: 'Team-Timeout Team B' },
+      { time: '19:34', type: 'timeout', description: `Team-Timeout ${displayTeamBName}` },
       { time: '23:17', type: 'goal', description: 'Tor durch Spieler #4 - Konter abgeschlossen' },
       { time: '27:42', type: 'save', description: 'Glanzparade - Wurf von Spieler #7 gehalten' },
     ],
@@ -202,7 +205,6 @@ function App() {
     setProgress(0);
     setCurrentStep('');
     setAnalysisData(null);
-    setSelectedMatchId(null);
   };
 
   const handleNewUpload = () => {
@@ -210,7 +212,6 @@ function App() {
   };
 
   const handleViewMatch = (id: string, data: AnalysisData, fileName: string) => {
-    setSelectedMatchId(id);
     setMatchId(id);
     setAnalysisData(data);
     setVideoFile(new File([], fileName));

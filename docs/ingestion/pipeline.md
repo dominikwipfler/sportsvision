@@ -98,21 +98,27 @@ Team assignment works in two phases:
 
 ### Warm-up (first N frames)
 
-For each player detection, the classifier extracts a **torso crop** (the upper
-40% of the bounding box) and computes an **HSV histogram** of the hue channel.
-These histograms are accumulated as samples.
+For each player detection, the classifier extracts a **torso crop** (15–60% of
+the bounding box height) and computes a **21-dimensional feature vector**:
+19 colour features (HSV-based) + 2 normalised position features.
+These vectors are accumulated as samples.
 
 ### Fitting
 
-After the warm-up, `fit()` runs **K-Means** (k=2) on the collected HSV histograms.
-The two clusters correspond to the two teams' jersey colors. Cluster labels are
-assigned consistently — the team label mapping is stable within a match.
+After the warm-up, `fit()` runs the full clustering pipeline:
+
+1. **StandardScaler** normalises the 19 colour dimensions
+2. **UMAP** reduces to 10 dimensions (if `umap-learn` is installed)
+3. **HDBSCAN** clusters the reduced features (`min_cluster_size=50`, `min_samples=5`)
+4. The two largest clusters are assigned **Team A / B**; goal-zone clusters become
+   **Torwart**; all remaining clusters become **Schiedsrichter**
 
 ### Classification
 
-For each subsequent frame, `classify()` extracts the torso HSV histogram and
-predicts the cluster. Players whose histogram doesn't fit either cluster cleanly
-(e.g. referees in different colors) get team `"unknown"`.
+For each subsequent frame, `classify()` extracts the feature vector, scales the
+colour dimensions with the fitted `StandardScaler`, and assigns the **nearest
+centroid** in the scaled colour space. Players that don't match any cluster
+(HDBSCAN noise, i.e. label `-1`) get team `"unknown"`.
 
 !!! note
     Team labels "A" and "B" are **arbitrary within a match** — there is no
@@ -162,7 +168,7 @@ for frame in iter_frames(video):          # Phase 1: warm-up
     for det in detections:
         team_classifier.collect(frame, det.bbox)
 
-team_classifier.fit()                     # fit K-Means once
+team_classifier.fit()                     # fit HDBSCAN once
 
 with FrameWriter(conn, match_id):
     for frame in iter_frames(video):      # Phase 2: full pipeline

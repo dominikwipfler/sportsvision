@@ -1,9 +1,9 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'motion/react';
-import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pencil, X } from 'lucide-react';
+import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pencil, X, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
 import logoImg from '../../imports/Logo.png';
-import { fetchMatches, fetchMatchStats, patchMatch, MatchMeta, MatchStatus } from './api';
+import { fetchMatches, fetchMatchStats, patchMatch, deleteMatch, MatchMeta, MatchStatus } from './api';
 
 
 interface DashboardProps {
@@ -28,6 +28,16 @@ type DashboardMatch = {
     score: string;
   };
 };
+
+function withTeamNameFallback(name: string | undefined, fallback: 'Team A' | 'Team B'): string {
+  return name?.trim() || fallback;
+}
+
+function replaceTeamPlaceholders(description: string, teamAName: string, teamBName: string): string {
+  return description
+    .replaceAll('Team A', teamAName)
+    .replaceAll('Team B', teamBName);
+}
 
 function mapApiMatchToDashboard(m: MatchMeta): DashboardMatch {
   return {
@@ -107,7 +117,10 @@ function EditableField({
   );
 }
 
-function generateMockAnalysis(): any {
+function generateMockAnalysis(teamAName = 'Team A', teamBName = 'Team B'): any {
+  const displayTeamAName = withTeamNameFallback(teamAName, 'Team A');
+  const displayTeamBName = withTeamNameFallback(teamBName, 'Team B');
+
   return {
     duration: 3247,
     playersDetected: 14,
@@ -115,8 +128,8 @@ function generateMockAnalysis(): any {
     successfulShots: 28,
     framesExtracted: 97410,
     ballDetectionRate: 94.3,
-    teamAName: 'Rot',
-    teamBName: 'Blau',
+    teamAName: displayTeamAName,
+    teamBName: displayTeamBName,
     possession: {
       teamA: 58,
       teamB: 42,
@@ -149,9 +162,9 @@ function generateMockAnalysis(): any {
       { time: '02:34', type: 'goal', description: 'Tor durch Spieler #7 - Sprungwurf aus 8m' },
       { time: '05:12', type: 'save', description: 'Parade des Torwarts - Wurf von Spieler #13' },
       { time: '08:45', type: 'goal', description: 'Tor durch Spieler #21 - Durchbruch und Abschluss' },
-      { time: '12:23', type: 'penalty', description: '7-Meter für Team A - Foul erkannt' },
+      { time: '12:23', type: 'penalty', description: replaceTeamPlaceholders('7-Meter für Team A - Foul erkannt', displayTeamAName, displayTeamBName) },
       { time: '15:56', type: 'goal', description: 'Tor durch Spieler #13 - Kempa-Trick erfolgreich' },
-      { time: '19:34', type: 'timeout', description: 'Team-Timeout Team B' },
+      { time: '19:34', type: 'timeout', description: replaceTeamPlaceholders('Team-Timeout Team B', displayTeamAName, displayTeamBName) },
       { time: '23:17', type: 'goal', description: 'Tor durch Spieler #4 - Konter abgeschlossen' },
       { time: '27:42', type: 'save', description: 'Glanzparade - Wurf von Spieler #7 gehalten' },
     ],
@@ -172,6 +185,7 @@ function generateMockAnalysis(): any {
   };
 }
 
+function getTeamColor(color: string): string {
   const colorMap: { [key: string]: string } = {
     'Rot': 'bg-red-500',
     'Blau': 'bg-blue-500',
@@ -181,7 +195,8 @@ function generateMockAnalysis(): any {
     'Schwarz': 'bg-gray-900'
   };
   return colorMap[color] || 'bg-gray-500';
-};
+}
+
 
 function StatusBadge({ status }: { status: MatchStatus }) {
   switch (status) {
@@ -296,6 +311,27 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
     },
     [loadMatches],
   );
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const handleDelete = useCallback(async (matchId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (confirmDeleteId !== matchId) {
+      setConfirmDeleteId(matchId);
+      return;
+    }
+    setDeletingId(matchId);
+    setConfirmDeleteId(null);
+    try {
+      await deleteMatch(matchId);
+      setMatches(prev => prev.filter(m => m.id !== matchId));
+    } catch {
+      loadMatches().then(updated => setMatches(updated)).catch(() => {});
+    } finally {
+      setDeletingId(null);
+    }
+  }, [confirmDeleteId, loadMatches]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'date' | 'name'>('date');
@@ -471,11 +507,7 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
               }`}
               onClick={() => isClickable && onViewMatch(
                 match.id,
-                {
-                  ...generateMockAnalysis(),
-                  teamAName: match.teams.teamA || 'Team A',
-                  teamBName: match.teams.teamB || 'Team B',
-                },
+                generateMockAnalysis(match.teams.teamA, match.teams.teamB),
                 match.displayName || match.fileName,
               )}
               initial={{ opacity: 0, y: 20 }}
@@ -596,6 +628,32 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
                     Verarbeitung fehlgeschlagen
                   </div>
                 )}
+
+                {/* Delete */}
+                <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-end">
+                  {confirmDeleteId === match.id ? (
+                    <span className="flex items-center gap-2 text-sm" onClick={e => e.stopPropagation()}>
+                      <span className="text-gray-600">Wirklich löschen?</span>
+                      <button
+                        onClick={e => handleDelete(match.id, e)}
+                        className="text-red-600 font-semibold hover:text-red-700"
+                      >Ja</button>
+                      <button
+                        onClick={e => { e.stopPropagation(); setConfirmDeleteId(null); }}
+                        className="text-gray-500 hover:text-gray-700"
+                      >Nein</button>
+                    </span>
+                  ) : (
+                    <button
+                      onClick={e => handleDelete(match.id, e)}
+                      disabled={deletingId === match.id}
+                      title="Match löschen"
+                      className="p-1.5 rounded-lg text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-40"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
             </motion.div>
             );

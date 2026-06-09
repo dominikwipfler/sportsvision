@@ -27,8 +27,8 @@ BG_COLOR: tuple[int, int, int] = (40, 40, 40)
 COURT_COLOR: tuple[int, int, int] = (80, 120, 60)
 LINE_COLOR: tuple[int, int, int] = (255, 255, 255)
 TEAM_COLORS: dict[str, tuple[int, int, int]] = {
-    "A": (255, 100, 0),
-    "B": (0, 100, 255),
+    "A": (50, 50, 255),  # bright red (BGR)
+    "B": (255, 180, 0),  # bright blue (BGR)
     "unknown": (180, 180, 180),
 }
 BALL_COLOR: tuple[int, int, int] = (0, 255, 255)
@@ -39,7 +39,6 @@ CLASS_COLORS: dict[str, tuple[int, int, int]] = {
     "person": (0, 255, 255),
     "goalkeeper": (0, 180, 255),
     "referee": (255, 180, 0),
-    "coach": (180, 255, 0),
     "ball": (0, 255, 0),
     "unknown": (180, 180, 180),
 }
@@ -48,14 +47,16 @@ FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 
 def _get_player_color(team_or_class: str | None) -> tuple[int, int, int]:
-    """Get color for a player. Prefers class-based color, falls back to team color."""
+    """Get color for a player. Prefers team color (A/B), falls back to class color."""
     if not team_or_class:
         team_or_class = "unknown"
-    key = str(team_or_class).lower()
-    if key in CLASS_COLORS:
-        return CLASS_COLORS[key]
+    key = str(team_or_class)
+    # After TeamClassifier, players have team=A/B — check that first
     if key in TEAM_COLORS:
         return TEAM_COLORS[key]
+    key_lower = key.lower()
+    if key_lower in CLASS_COLORS:
+        return CLASS_COLORS[key_lower]
     h = abs(hash(key))
     return (60 + (h % 180), 60 + ((h // 7) % 180), 60 + ((h // 17) % 180))
 

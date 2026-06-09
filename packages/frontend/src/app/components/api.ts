@@ -21,6 +21,7 @@ export interface MatchStats {
   players_detected: number;
   ball_detection_rate: number;
   player_detection_rate: number;
+  field_detection_rate: number;
   possession_a: number;
   possession_b: number;
   player_stats: Array<{
@@ -29,6 +30,33 @@ export interface MatchStats {
     frame_count: number;
     avg_confidence_pct: number;
     distance_m: number;
+  }>;
+  heatmap_left: Array<{
+    zone: string;
+    label: string;
+    intensity: number;
+  }>;
+  heatmap_right: Array<{
+    zone: string;
+    label: string;
+    intensity: number;
+  }>;
+  heatmap_left_by_team: Record<string, Array<{
+    team: string;
+    zone: string;
+    label: string;
+    count: number;
+  }>>;
+  heatmap_right_by_team: Record<string, Array<{
+    team: string;
+    zone: string;
+    label: string;
+    count: number;
+  }>>;
+  heatmap_points: Array<{
+    x: number;
+    y: number;
+    team: string;
   }>;
 }
 
@@ -66,6 +94,51 @@ export async function fetchMatchStats(matchId: string): Promise<MatchStats | nul
 
   statsInFlight.set(matchId, promise);
   return promise;
+}
+
+export interface FormationSummary {
+  team: string;
+  formations: Record<string, number>;
+  dominant: string;
+}
+
+export async function fetchFormationSummary(matchId: string): Promise<FormationSummary[] | null> {
+  const res = await fetch(`${BASE}/api/v1/matches/${matchId}/formation-summary`);
+  if (!res.ok) return null;
+  return res.json() as Promise<FormationSummary[]>;
+}
+
+export interface FormationScene {
+  scene_id: number;
+  team: string;
+  formation: string;
+  start_frame: number;
+  end_frame: number;
+  start_time_s: number;
+  end_time_s: number;
+}
+
+export async function fetchFormationScenes(
+  matchId: string,
+  team?: string,
+  formation?: string,
+): Promise<FormationScene[]> {
+  const params = new URLSearchParams();
+  if (team) params.set('team', team);
+  if (formation) params.set('formation', formation);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  try {
+    const res = await fetch(`${BASE}/api/v1/matches/${matchId}/formation-scenes${qs}`);
+    if (!res.ok) return [];
+    return res.json() as Promise<FormationScene[]>;
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteMatch(matchId: string): Promise<void> {
+  const res = await fetch(`${BASE}/api/v1/matches/${matchId}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Fehler beim Löschen');
 }
 
 export async function patchMatch(

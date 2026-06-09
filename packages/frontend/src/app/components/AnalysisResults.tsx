@@ -1,16 +1,115 @@
-import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X } from 'lucide-react';
+import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X, ChevronDown, ChevronUp, ArrowLeft } from 'lucide-react';
 import { Card } from './ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
 import { motion } from 'motion/react';
-import { useState, useEffect, useRef } from 'react';
-import { fetchMatchStats, patchMatch, MatchStats } from './api';
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene } from './api';
+
+const COURT_X = 40;
+const COURT_Y = 40;
+const COURT_W = 920;
+const COURT_H = 420;
+const DENSITY_GRID_COLS = 46;
+const DENSITY_GRID_ROWS = 21;
 
 function formatDuration(seconds: number): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+}
+
+function getHeatmapTileStyle(
+  intensity: number,
+  dominance?: number,
+  shares?: { red: number; blue: number; unknown: number }
+) {
+  const normalized = Math.max(0, Math.min(100, intensity)) / 100;
+  if (typeof dominance === 'number' && shares) {
+    const d = Math.max(-1, Math.min(1, dominance));
+    const abs = Math.abs(d);
+    const redSplit = Math.round(Math.max(0, Math.min(1, shares.red)) * 1000) / 10;
+    const unknownSplit = Math.round(
+      Math.max(redSplit / 100, Math.min(1, shares.red + shares.unknown)) * 1000
+    ) / 10;
+    const redAlpha = 0.35 + normalized * 0.45;
+    const blueAlpha = 0.35 + normalized * 0.45;
+    const unknownAlpha = 0.28 + normalized * 0.3;
+    const border = d >= 0
+      ? `rgba(37, 99, 235, ${0.35 + abs * 0.55})`
+      : `rgba(239, 68, 68, ${0.35 + abs * 0.55})`;
+    return {
+      background: `linear-gradient(90deg,
+        rgba(239, 68, 68, ${redAlpha}) 0%,
+        rgba(239, 68, 68, ${redAlpha}) ${redSplit}%,
+        rgba(148, 163, 184, ${unknownAlpha}) ${redSplit}%,
+        rgba(148, 163, 184, ${unknownAlpha}) ${unknownSplit}%,
+        rgba(37, 99, 235, ${blueAlpha}) ${unknownSplit}%,
+        rgba(37, 99, 235, ${blueAlpha}) 100%)`,
+      borderColor: border,
+      color: normalized > 0.62 ? 'white' : '#1e3a5f',
+    };
+  }
+  return {
+    background: `linear-gradient(145deg,
+      rgba(224, 242, 254, ${0.75 + normalized * 0.2}) 0%,
+      rgba(56, 189, 248, ${0.3 + normalized * 0.4}) 55%,
+      rgba(14, 116, 144, ${0.25 + normalized * 0.65}) 100%)`,
+    borderColor: `rgba(14, 116, 144, ${0.25 + normalized * 0.7})`,
+    color: intensity > 50 ? 'white' : '#1e3a5f',
+  };
+}
+
+const LEFT_ZONE_CENTERS: Record<string, { x: number; y: number }> = {
+  LA: { x: 145, y: 378 },
+  RL: { x: 280, y: 320 },
+  RM: { x: 285, y: 250 },
+  RR: { x: 280, y: 180 },
+  RA: { x: 145, y: 122 },
+  KL: { x: 100, y: 250 },
+};
+
+const RIGHT_ZONE_CENTERS: Record<string, { x: number; y: number }> = {
+  LA: { x: 855, y: 122 },
+  RL: { x: 720, y: 180 },
+  RM: { x: 715, y: 250 },
+  RR: { x: 720, y: 320 },
+  RA: { x: 855, y: 378 },
+  KL: { x: 900, y: 250 },
+};
+
+const DENSITY_SAMPLE_OFFSETS: Array<{ dx: number; dy: number; weight: number }> = [
+  { dx: 0, dy: 0, weight: 1.0 },
+  { dx: -1.0, dy: -0.15, weight: 0.6 },
+  { dx: 1.0, dy: -0.15, weight: 0.6 },
+  { dx: 0.75, dy: 0.65, weight: 0.52 },
+  { dx: -0.75, dy: 0.65, weight: 0.52 },
+  { dx: 0, dy: -1.05, weight: 0.46 },
+  { dx: -1.55, dy: 0.25, weight: 0.36 },
+  { dx: 1.55, dy: 0.25, weight: 0.36 },
+  { dx: -0.45, dy: 1.25, weight: 0.3 },
+  { dx: 0.45, dy: 1.25, weight: 0.3 },
+  { dx: -1.2, dy: -0.95, weight: 0.26 },
+  { dx: 1.2, dy: -0.95, weight: 0.26 },
+  { dx: 0, dy: 1.75, weight: 0.22 },
+];
+
+function getZoneSpread(zone: string): number {
+  if (zone === 'KL') return 18;
+  if (zone === 'RM') return 30;
+  if (zone === 'RL' || zone === 'RR') return 25;
+  return 22;
+}
+
+function getDensityZoneColor(shares: { red: number; blue: number; unknown: number }): string {
+  const red = { r: 239, g: 68, b: 68 };
+  const blue = { r: 37, g: 99, b: 235 };
+  const gray = { r: 148, g: 163, b: 184 };
+  const r = red.r * shares.red + blue.r * shares.blue + gray.r * shares.unknown;
+  const g = red.g * shares.red + blue.g * shares.blue + gray.g * shares.unknown;
+  const b = red.b * shares.red + blue.b * shares.blue + gray.b * shares.unknown;
+  return `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
 }
 
 function EditableField({
@@ -190,7 +289,152 @@ interface AnalysisResultsProps {
   matchId?: string;
 }
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000';
+const BACKEND_URL = window.location.origin.includes(':3000')
+  ? window.location.origin.replace(':3000', ':8000')
+  : 'http://localhost:8000';
+
+function formatSceneTime(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+}
+
+function ScenePlayer({ matchId, scene }: { matchId: string; scene: FormationScene }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const src = `${BACKEND_URL}/api/v1/matches/${matchId}/video`;
+
+  const seekToStart = () => {
+    if (videoRef.current) {
+      videoRef.current.currentTime = scene.start_time_s;
+    }
+  };
+
+  const onTimeUpdate = () => {
+    const vid = videoRef.current;
+    if (vid && !vid.paused && vid.currentTime >= scene.end_time_s) {
+      vid.pause();
+      vid.currentTime = scene.start_time_s;
+    }
+  };
+
+  const onPlay = () => {
+    const vid = videoRef.current;
+    if (vid && vid.currentTime >= scene.end_time_s) {
+      vid.currentTime = scene.start_time_s;
+    }
+  };
+
+  return (
+    <div className="bg-black rounded-b-xl overflow-hidden">
+      <video
+        ref={videoRef}
+        src={src}
+        controls
+        preload="metadata"
+        className="w-full"
+        onLoadedMetadata={seekToStart}
+        onTimeUpdate={onTimeUpdate}
+        onPlay={onPlay}
+      >
+        Ihr Browser unterstützt das Video-Element nicht.
+      </video>
+    </div>
+  );
+}
+
+function FormationScenesView({
+  matchId,
+  team,
+  formation,
+  teamLabel,
+  onBack,
+}: {
+  matchId: string;
+  team: string;
+  formation: string;
+  teamLabel: string;
+  onBack: () => void;
+}) {
+  const [scenes, setScenes] = useState<FormationScene[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [activeSceneId, setActiveSceneId] = useState<number | null>(null);
+
+  useEffect(() => {
+    setLoading(true);
+    setActiveSceneId(null);
+    fetchFormationScenes(matchId, team, formation)
+      .then(data => { setScenes(data); setLoading(false); })
+      .catch(() => setLoading(false));
+  }, [matchId, team, formation]);
+
+  return (
+    <div>
+      <button
+        onClick={onBack}
+        className="flex items-center gap-2 text-sky-600 hover:text-sky-800 mb-6 font-medium transition-colors"
+      >
+        <ArrowLeft className="w-4 h-4" />
+        Zurück zu allen Formationen
+      </button>
+
+      <h3 className="text-2xl font-bold mb-1 flex items-center gap-2">
+        <Shield className="w-6 h-6 text-sky-600" />
+        Formation {formation}
+      </h3>
+      <p className="text-gray-500 mb-6">{teamLabel}</p>
+
+      {loading ? (
+        <div className="flex justify-center py-12">
+          <Loader2 className="w-8 h-8 animate-spin text-sky-600" />
+        </div>
+      ) : scenes.length === 0 ? (
+        <div className="flex flex-col items-center py-16 text-gray-500">
+          <Shield className="w-12 h-12 mb-4 opacity-30" />
+          <p className="text-lg font-medium">Keine Szenen verfügbar</p>
+          <p className="text-sm mt-2">
+            Führe <code className="bg-gray-100 px-1 rounded">wels-score {matchId}</code> erneut aus, um Szenen zu generieren.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <p className="text-sm text-gray-500 mb-4">{scenes.length} Szene{scenes.length !== 1 ? 'n' : ''} gefunden</p>
+          {scenes.map((scene, index) => {
+            const isActive = activeSceneId === scene.scene_id;
+            const duration = Math.round(scene.end_time_s - scene.start_time_s);
+            return (
+              <div key={scene.scene_id} className="border-2 border-sky-200 rounded-xl overflow-hidden">
+                <div
+                  className={`flex items-center justify-between p-4 cursor-pointer transition-colors ${isActive ? 'bg-sky-50' : 'hover:bg-sky-50'}`}
+                  onClick={() => setActiveSceneId(isActive ? null : scene.scene_id)}
+                >
+                  <div className="flex items-center gap-4">
+                    <span className="w-8 h-8 rounded-full bg-sky-100 text-sky-700 font-bold text-sm flex items-center justify-center shrink-0">
+                      {index + 1}
+                    </span>
+                    <div>
+                      <div className="font-semibold text-gray-800">
+                        {formatSceneTime(scene.start_time_s)} – {formatSceneTime(scene.end_time_s)}
+                      </div>
+                      <div className="text-sm text-gray-500">{duration}s Dauer</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge className="bg-sky-600 text-xs">{formatSceneTime(scene.start_time_s)}</Badge>
+                    {isActive
+                      ? <ChevronUp className="w-5 h-5 text-sky-600" />
+                      : <ChevronDown className="w-5 h-5 text-sky-400" />
+                    }
+                  </div>
+                </div>
+                {isActive && <ScenePlayer matchId={matchId} scene={scene} />}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function OutputVideoTab({ matchId }: { matchId?: string }) {
   const [videoPath, setVideoPath] = useState<string | null>(null);
@@ -263,11 +507,6 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
     );
   }
 
-  // Convert file path to URL for video player
-  const videoUrl = videoPath;
-
-  console.log("DEBUG OutputVideoTab: videoPath =", videoPath, "status =", status);
-
   return (
     <Card className="p-8 shadow-xl border-2 border-sky-200">
       <h3 className="text-2xl font-bold mb-4 flex items-center gap-2">
@@ -305,14 +544,21 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
 
 export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsProps) {
   const [realStats, setRealStats] = useState<MatchStats | null>(null);
+  const [formationSummary, setFormationSummary] = useState<FormationSummary[] | null>(null);
   const [displayName, setDisplayName] = useState(videoName);
   const [teamAName, setTeamAName] = useState(data.teamAName || 'Team A');
   const [teamBName, setTeamBName] = useState(data.teamBName || 'Team B');
+  const [heatmapMode, setHeatmapMode] = useState<'density' | 'tiles'>('density');
+  const [showUnassignedInHeatmap, setShowUnassignedInHeatmap] = useState(false);
+  const displayTeamAName = teamAName.trim() || 'Team A';
+  const displayTeamBName = teamBName.trim() || 'Team B';
+  const [selectedFormation, setSelectedFormation] = useState<{ team: string; formation: string } | null>(null);
 
   useEffect(() => {
     if (!matchId) return;
     let cancelled = false;
     fetchMatchStats(matchId).then(d => { if (!cancelled && d) setRealStats(d); }).catch(() => {});
+    fetchFormationSummary(matchId).then(d => { if (!cancelled && d) setFormationSummary(d); }).catch(() => {});
     return () => { cancelled = true; };
   }, [matchId]);
 
@@ -353,6 +599,203 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
           realStats.player_stats.length) * 100
       )
     : data.qualityMetrics.teamClassificationAccuracy;
+  const fieldDetectionRate = hasReal
+    ? realStats!.field_detection_rate
+    : data.qualityMetrics.fieldDetectionConfidence;
+
+  const heatmapLeft = realStats?.heatmap_left?.length ? realStats.heatmap_left : null;
+  const heatmapRight = realStats?.heatmap_right?.length ? realStats.heatmap_right : null;
+  const leftTeamA = realStats?.heatmap_left_by_team?.A ?? [];
+  const leftTeamB = realStats?.heatmap_left_by_team?.B ?? [];
+  const leftTeamU = realStats?.heatmap_left_by_team?.U ?? [];
+  const rightTeamA = realStats?.heatmap_right_by_team?.A ?? [];
+  const rightTeamB = realStats?.heatmap_right_by_team?.B ?? [];
+  const rightTeamU = realStats?.heatmap_right_by_team?.U ?? [];
+
+  const buildZoneSplitMap = (
+    teamA: Array<{ zone: string; count: number }>,
+    teamB: Array<{ zone: string; count: number }>,
+    teamU: Array<{ zone: string; count: number }>,
+    includeUnassigned: boolean
+  ) => {
+    const aMap = new Map(teamA.map(z => [z.zone, z.count]));
+    const bMap = new Map(teamB.map(z => [z.zone, z.count]));
+    const uMap = new Map(teamU.map(z => [z.zone, z.count]));
+    const zoneKeys = new Set([...aMap.keys(), ...bMap.keys(), ...uMap.keys()]);
+    const result = new Map<string, { dominance: number; shares: { red: number; unknown: number; blue: number } }>();
+    for (const zone of zoneKeys) {
+      const a = aMap.get(zone) ?? 0;
+      const b = bMap.get(zone) ?? 0;
+      const u = includeUnassigned ? (uMap.get(zone) ?? 0) : 0;
+      const total = a + b + u;
+      if (!total) {
+        result.set(zone, { dominance: 0, shares: { red: 0.5, unknown: 0, blue: 0.5 } });
+        continue;
+      }
+      result.set(zone, {
+        dominance: (b - a) / total,
+        shares: {
+          red: a / total,
+          unknown: u / total,
+          blue: b / total,
+        },
+      });
+    }
+    return result;
+  };
+
+  const leftDominanceByZone = buildZoneSplitMap(
+    leftTeamA,
+    leftTeamB,
+    leftTeamU,
+    showUnassignedInHeatmap
+  );
+  const rightDominanceByZone = buildZoneSplitMap(
+    rightTeamA,
+    rightTeamB,
+    rightTeamU,
+    showUnassignedInHeatmap
+  );
+
+  const densityCloudPoints = useMemo(() => {
+    const realPoints = realStats?.heatmap_points ?? [];
+    if (realPoints.length) {
+      const maxPoints = 3500;
+      const stride = Math.max(1, Math.ceil(realPoints.length / maxPoints));
+      const sampled = realPoints.filter((_, idx) => idx % stride === 0);
+      return sampled.flatMap((point, idx) => {
+        const clampedX = Math.max(0, Math.min(40, point.x));
+        const clampedY = Math.max(0, Math.min(20, point.y));
+        const px = COURT_X + (clampedX / 40) * COURT_W;
+        const py = COURT_Y + (clampedY / 20) * COURT_H;
+        const team = point.team === 'A' || point.team === 'B' ? point.team : 'U';
+        if (team === 'U' && !showUnassignedInHeatmap) return [];
+
+        const shares = team === 'A'
+          ? { red: 1, blue: 0, unknown: 0 }
+          : team === 'B'
+            ? { red: 0, blue: 1, unknown: 0 }
+            : { red: 0, blue: 0, unknown: 1 };
+
+        return DENSITY_SAMPLE_OFFSETS.map((offset, offsetIdx) => ({
+          key: `pt-${idx}-s${offsetIdx}`,
+          x: px + offset.dx * 6.5,
+          y: py + offset.dy * 6.5,
+          intensity: Math.max(0, Math.min(100, 45 * offset.weight)),
+          shares,
+          weight: offset.weight,
+        }));
+      });
+    }
+
+    const fallbackSeeds = [
+      ...(heatmapLeft ?? []).map(zone => {
+        const center = LEFT_ZONE_CENTERS[zone.zone];
+        const split = leftDominanceByZone.get(zone.zone);
+        return {
+          key: `left-${zone.zone}`,
+          zone: zone.zone,
+          x: center?.x ?? 250,
+          y: center?.y ?? 250,
+          intensity: zone.intensity,
+          shares: split?.shares ?? { red: 0.5, blue: 0.5, unknown: 0 },
+        };
+      }),
+      ...(heatmapRight ?? []).map(zone => {
+        const center = RIGHT_ZONE_CENTERS[zone.zone];
+        const split = rightDominanceByZone.get(zone.zone);
+        return {
+          key: `right-${zone.zone}`,
+          zone: zone.zone,
+          x: center?.x ?? 750,
+          y: center?.y ?? 250,
+          intensity: zone.intensity,
+          shares: split?.shares ?? { red: 0.5, blue: 0.5, unknown: 0 },
+        };
+      }),
+    ];
+
+    return fallbackSeeds.flatMap(seed => {
+      const spread = getZoneSpread(seed.zone);
+      return DENSITY_SAMPLE_OFFSETS.map((offset, index) => ({
+        key: `${seed.key}-s${index}`,
+        x: seed.x + offset.dx * spread,
+        y: seed.y + offset.dy * spread,
+        intensity: Math.max(0, Math.min(100, seed.intensity * offset.weight)),
+        shares: seed.shares,
+        weight: offset.weight,
+      }));
+    });
+  }, [
+    realStats,
+    showUnassignedInHeatmap,
+    heatmapLeft,
+    heatmapRight,
+    leftDominanceByZone,
+    rightDominanceByZone,
+  ]);
+
+  const densityGridCells = useMemo(() => {
+    if (!densityCloudPoints.length) return [];
+
+    const cellW = COURT_W / DENSITY_GRID_COLS;
+    const cellH = COURT_H / DENSITY_GRID_ROWS;
+    const sigma = 95;
+    const twoSigmaSq = 2 * sigma * sigma;
+
+    const rawCells: Array<{
+      key: string;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      value: number;
+      shares: { red: number; blue: number; unknown: number };
+    }> = [];
+
+    let maxValue = 0;
+
+    for (let row = 0; row < DENSITY_GRID_ROWS; row++) {
+      for (let col = 0; col < DENSITY_GRID_COLS; col++) {
+        const x = COURT_X + col * cellW;
+        const y = COURT_Y + row * cellH;
+        const cx = x + cellW / 2;
+        const cy = y + cellH / 2;
+
+        let value = 0;
+        let redSum = 0;
+        let blueSum = 0;
+        let unknownSum = 0;
+
+        for (const point of densityCloudPoints) {
+          const dx = cx - point.x;
+          const dy = cy - point.y;
+          const influence = (point.intensity / 100) * Math.exp(-(dx * dx + dy * dy) / twoSigmaSq);
+          if (influence < 0.002) continue;
+          value += influence;
+          redSum += influence * point.shares.red;
+          blueSum += influence * point.shares.blue;
+          unknownSum += influence * point.shares.unknown;
+        }
+
+        const shares = value
+          ? { red: redSum / value, blue: blueSum / value, unknown: unknownSum / value }
+          : { red: 0.5, blue: 0.5, unknown: 0 };
+
+        maxValue = Math.max(maxValue, value);
+        rawCells.push({ key: `c-${row}-${col}`, x, y, w: cellW, h: cellH, value, shares });
+      }
+    }
+
+    return rawCells.map(cell => {
+      const normalized = maxValue ? cell.value / maxValue : 0;
+      return {
+        ...cell,
+        normalized,
+        opacity: 0.05 + normalized * 0.5,
+      };
+    });
+  }, [densityCloudPoints]);
 
   const teamACount = realStats?.player_stats.filter(p => p.team === 'A').length ?? null;
   const teamBCount = realStats?.player_stats.filter(p => p.team === 'B').length ?? null;
@@ -505,7 +948,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
           <div className="space-y-4">
             <div>
               <div className="flex justify-between mb-2">
-                <span className="font-semibold text-red-600">Team A</span>
+                <span className="font-semibold text-red-600">{displayTeamAName}</span>
                 <span className="font-bold text-red-600">{display.possessionA}%</span>
               </div>
               <div className="h-6 bg-gray-200 rounded-full overflow-hidden">
@@ -517,7 +960,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
             </div>
             <div>
               <div className="flex justify-between mb-2">
-                <span className="font-semibold text-blue-600">Team B</span>
+                <span className="font-semibold text-blue-600">{displayTeamBName}</span>
                 <span className="font-bold text-blue-600">{display.possessionB}%</span>
               </div>
               <div className="h-6 bg-gray-200 rounded-full overflow-hidden">
@@ -729,18 +1172,18 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     </div>
                     <div className="mb-3">
                       <div className="flex justify-between mb-1">
-                        <span className="text-sm font-medium">Erkennungskonf idenz:</span>
-                        <span className="font-bold">{data.qualityMetrics.fieldDetectionConfidence}%</span>
+                        <span className="text-sm font-medium">Homography Success Rate:</span>
+                        <span className="font-bold">{fieldDetectionRate}%</span>
                       </div>
                       <div className="h-4 bg-gray-200 rounded-full overflow-hidden">
                         <div
                           className="h-full bg-gradient-to-r from-orange-500 to-orange-600 rounded-full"
-                          style={{ width: `${data.qualityMetrics.fieldDetectionConfidence}%` }}
+                          style={{ width: `${fieldDetectionRate}%` }}
                         ></div>
                       </div>
                     </div>
                     <p className="text-xs text-gray-600 mt-2">
-                      Konfidenz der automatischen Spielfeld-Erkennung zur Kontextualisierung der Spielerdaten
+                      Anteil der Frames mit erfolgreicher Homographie-Projection auf das Spielfeld
                     </p>
                     <Badge className="bg-orange-600 mt-3">
                       ✓ Erfolgreich
@@ -804,36 +1247,123 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
           <TabsContent value="formations" className="mt-6">
             <Card className="shadow-xl border-2 border-sky-200">
               <div className="p-8">
-                <h3 className="text-2xl font-bold mb-6 flex items-center gap-2">
-                  <Shield className="w-6 h-6 text-sky-600" />
-                  Klassifizierte Abwehrformationen
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  {data.defensiveFormations.map((formation, index) => (
-                    <motion.div
-                      key={index}
-                      className="p-6 rounded-xl border-2 border-sky-200 bg-gradient-to-br from-sky-50 to-white hover:shadow-lg transition-all"
-                      initial={{ opacity: 0, scale: 0.9 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      transition={{ delay: index * 0.1 }}
-                    >
-                      <div className="text-center">
-                        <div className="text-4xl font-bold text-sky-700 mb-2">{formation.formation}</div>
-                        <div className="text-gray-600 mb-4">Formation</div>
-                        <div className="space-y-2">
-                          <div className="flex justify-between items-center">
-                            <span className="text-sm text-gray-600">Häufigkeit:</span>
-                            <Badge className="bg-sky-600">{formation.frequency}x</Badge>
-                          </div>
-                          <div className="flex justify-between items-center">
-                            <span className="text-sm text-gray-600">Erfolgsquote:</span>
-                            <Badge className="bg-green-600">{formation.successRate}%</Badge>
-                          </div>
-                        </div>
+                {selectedFormation && matchId ? (
+                  <FormationScenesView
+                    matchId={matchId}
+                    team={selectedFormation.team}
+                    formation={selectedFormation.formation}
+                    teamLabel={selectedFormation.team === 'A' ? teamAName : selectedFormation.team === 'B' ? teamBName : `Team ${selectedFormation.team}`}
+                    onBack={() => setSelectedFormation(null)}
+                  />
+                ) : (
+                  <>
+                    <h3 className="text-2xl font-bold mb-6 flex items-center gap-2">
+                      <Shield className="w-6 h-6 text-sky-600" />
+                      Klassifizierte Abwehrformationen
+                    </h3>
+                    {formationSummary && formationSummary.length > 0 ? (
+                      <div className="space-y-8">
+                        {formationSummary.map((teamSummary) => {
+                          const NON_DEFENSIVE = new Set(['attack', 'transition', 'unknown']);
+                          const entries = Object.entries(teamSummary.formations)
+                            .filter(([label]) => !NON_DEFENSIVE.has(label))
+                            .sort(([, a], [, b]) => b - a);
+                          const total = entries.reduce((s, [, c]) => s + c, 0);
+                          const dominantDefensive = entries.length > 0 ? entries[0][0] : null;
+                          const teamLabel = teamSummary.team === 'A' ? teamAName : teamSummary.team === 'B' ? teamBName : `Team ${teamSummary.team}`;
+                          const headerClass = teamSummary.team === 'A' ? 'text-red-600' : 'text-blue-600';
+                          if (entries.length === 0) return null;
+                          return (
+                            <div key={teamSummary.team}>
+                              <h4 className={`text-lg font-bold mb-4 ${headerClass}`}>{teamLabel}</h4>
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                {entries.map(([label, count], index) => {
+                                  const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+                                  const isDominant = label === dominantDefensive;
+                                  return (
+                                    <motion.div
+                                      key={label}
+                                      className={`p-6 rounded-xl border-2 ${isDominant ? 'border-sky-400 bg-gradient-to-br from-sky-100 to-white' : 'border-sky-200 bg-gradient-to-br from-sky-50 to-white'} hover:shadow-lg hover:border-sky-500 transition-all ${matchId ? 'cursor-pointer' : ''}`}
+                                      initial={{ opacity: 0, scale: 0.9 }}
+                                      animate={{ opacity: 1, scale: 1 }}
+                                      transition={{ delay: index * 0.1 }}
+                                      onClick={() => matchId && setSelectedFormation({ team: teamSummary.team, formation: label })}
+                                    >
+                                      <div className="text-center">
+                                        <div className="text-4xl font-bold text-sky-700 mb-1">{label}</div>
+                                        <div className="text-gray-600 mb-3">Formation</div>
+                                        {isDominant && (
+                                          <Badge className="bg-sky-600 mb-3">Dominant</Badge>
+                                        )}
+                                        <div className="space-y-2">
+                                          <div className="flex justify-between items-center">
+                                            <span className="text-sm text-gray-600">Häufigkeit:</span>
+                                            <Badge className="bg-sky-600">{count}x</Badge>
+                                          </div>
+                                          <div className="flex justify-between items-center">
+                                            <span className="text-sm text-gray-600">Anteil:</span>
+                                            <Badge className="bg-green-600">{pct}%</Badge>
+                                          </div>
+                                          <div className="mt-2">
+                                            <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
+                                              <div
+                                                className="h-full bg-gradient-to-r from-sky-500 to-sky-600 rounded-full"
+                                                style={{ width: `${pct}%` }}
+                                              />
+                                            </div>
+                                          </div>
+                                        </div>
+                                        {matchId && (
+                                          <div className="mt-3 flex items-center justify-center gap-1 text-xs text-sky-600 font-medium">
+                                            <Play className="w-3 h-3" />
+                                            Szenen ansehen
+                                          </div>
+                                        )}
+                                      </div>
+                                    </motion.div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                    </motion.div>
-                  ))}
-                </div>
+                    ) : matchId ? (
+                      <div className="flex flex-col items-center justify-center py-16 text-gray-500">
+                        <Shield className="w-12 h-12 mb-4 opacity-30" />
+                        <p className="text-lg font-medium">Keine Formationsdaten verfügbar</p>
+                        <p className="text-sm mt-2">Führe <code className="bg-gray-100 px-1 rounded">wels-score {matchId}</code> aus, um Formationen zu analysieren.</p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        {data.defensiveFormations.map((formation, index) => (
+                          <motion.div
+                            key={index}
+                            className="p-6 rounded-xl border-2 border-sky-200 bg-gradient-to-br from-sky-50 to-white hover:shadow-lg transition-all"
+                            initial={{ opacity: 0, scale: 0.9 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            transition={{ delay: index * 0.1 }}
+                          >
+                            <div className="text-center">
+                              <div className="text-4xl font-bold text-sky-700 mb-2">{formation.formation}</div>
+                              <div className="text-gray-600 mb-4">Formation</div>
+                              <div className="space-y-2">
+                                <div className="flex justify-between items-center">
+                                  <span className="text-sm text-gray-600">Häufigkeit:</span>
+                                  <Badge className="bg-sky-600">{formation.frequency}x</Badge>
+                                </div>
+                                <div className="flex justify-between items-center">
+                                  <span className="text-sm text-gray-600">Erfolgsquote:</span>
+                                  <Badge className="bg-green-600">{formation.successRate}%</Badge>
+                                </div>
+                              </div>
+                            </div>
+                          </motion.div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             </Card>
           </TabsContent>
@@ -1059,33 +1589,177 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
           </TabsContent>
 
           <TabsContent value="heatmap" className="mt-6">
-            <Card className="shadow-xl border-2 border-orange-200">
-              <div className="p-8">
-                <h3 className="text-2xl font-bold mb-6">Aktivitäts-Heatmap</h3>
-                <div className="grid grid-cols-3 gap-6">
-                  {data.heatmapData.map((zone, index) => (
-                    <motion.div
-                      key={index}
-                      className="p-8 rounded-2xl border-2 flex flex-col items-center justify-center gap-3 shadow-lg hover:shadow-2xl transition-all"
-                      style={{
-                        backgroundColor: `rgba(14, 116, 144, ${zone.intensity / 100})`,
-                        borderColor: `rgba(14, 116, 144, ${Math.min(1, zone.intensity / 50)})`,
-                        color: zone.intensity > 50 ? 'white' : '#1e3a5f'
-                      }}
-                      initial={{ opacity: 0, scale: 0.8 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      transition={{ delay: index * 0.1 }}
-                      whileHover={{ scale: 1.05 }}
+            {heatmapLeft || heatmapRight ? (
+              <div className="space-y-4">
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-sm w-fit">
+                    <button
+                      type="button"
+                      onClick={() => setHeatmapMode('density')}
+                      className={`px-3 py-1.5 rounded-md text-sm font-medium transition ${
+                        heatmapMode === 'density'
+                          ? 'bg-sky-600 text-white shadow'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
                     >
-                      <MapPin className="w-8 h-8" />
-                      <p className="font-bold text-lg text-center">{zone.zone}</p>
-                      <p className="text-2xl font-bold">{zone.intensity}%</p>
-                      <p className="text-sm">Aktivität</p>
-                    </motion.div>
-                  ))}
+                      Dichte-Heatmap
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHeatmapMode('tiles')}
+                      className={`px-3 py-1.5 rounded-md text-sm font-medium transition ${
+                        heatmapMode === 'tiles'
+                          ? 'bg-sky-600 text-white shadow'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Kachel-Heatmap
+                    </button>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                      checked={showUnassignedInHeatmap}
+                      onChange={e => setShowUnassignedInHeatmap(e.target.checked)}
+                    />
+                    Nicht zugeordnete Spieler als 3. Segment anzeigen
+                  </label>
                 </div>
+
+                {heatmapMode === 'density' ? (
+                  <Card className="shadow-xl border-2 border-slate-200">
+                    <div className="p-6 space-y-3">
+                      <h3 className="text-xl font-bold">Dichte-Heatmap auf 2D-Feld</h3>
+                      <p className="text-sm text-slate-600">
+                        Farbton zeigt Teamdominanz, Helligkeit die Aktivitaetsdichte pro Bereich.
+                      </p>
+
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2">
+                        <svg viewBox="0 0 1000 500" className="w-full h-auto">
+                          <defs>
+                            <filter id="density-blur" x="-50%" y="-50%" width="200%" height="200%">
+                              <feGaussianBlur stdDeviation="28" />
+                            </filter>
+                          </defs>
+
+                          <rect x={COURT_X} y={COURT_Y} width={COURT_W} height={COURT_H} rx="20" fill="#f8fafc" stroke="#64748b" strokeWidth="4" />
+
+                          {densityGridCells.map(cell => (
+                            <rect
+                              key={cell.key}
+                              x={cell.x}
+                              y={cell.y}
+                              width={cell.w + 0.6}
+                              height={cell.h + 0.6}
+                              fill={getDensityZoneColor(cell.shares)}
+                              opacity={cell.opacity}
+                            />
+                          ))}
+
+                          <line x1="500" y1="40" x2="500" y2="460" stroke="#94a3b8" strokeWidth="2" strokeDasharray="10 8" />
+                          <circle cx="100" cy="250" r="52" fill="none" stroke="#cbd5e1" strokeWidth="3" />
+                          <circle cx="900" cy="250" r="52" fill="none" stroke="#cbd5e1" strokeWidth="3" />
+                          <circle cx="500" cy="250" r="42" fill="none" stroke="#cbd5e1" strokeWidth="2" />
+
+                          <g filter="url(#density-blur)">
+                            {densityCloudPoints.map(point => (
+                              <circle
+                                key={point.key}
+                                cx={point.x}
+                                cy={point.y}
+                                r={24 + (point.intensity / 100) * 48}
+                                fill={getDensityZoneColor(point.shares)}
+                                opacity={0.12 + (point.intensity / 100) * 0.5}
+                              />
+                            ))}
+                          </g>
+                        </svg>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-1 text-red-700">{displayTeamAName}</span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2 py-1 text-blue-700">{displayTeamBName}</span>
+                        {showUnassignedInHeatmap && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-1 text-slate-700">Nicht zugeordnet</span>
+                        )}
+                      </div>
+                    </div>
+                  </Card>
+                ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {[
+                  { title: 'Linke Spielfeldhälfte', data: heatmapLeft, color: 'sky', dominanceByZone: leftDominanceByZone },
+                  { title: 'Rechte Spielfeldhälfte', data: heatmapRight, color: 'orange', dominanceByZone: rightDominanceByZone },
+                ].map(({ title, data: zones, color, dominanceByZone }) => (
+                  <Card key={title} className={`shadow-xl border-2 border-${color}-200`}>
+                    <div className="p-6">
+                      <h3 className="text-xl font-bold mb-4">{title}</h3>
+                      <div className="grid grid-cols-3 gap-3">
+                        {(zones ?? []).map((z, i) => (
+                          <motion.div
+                            key={z.zone}
+                            className="p-4 rounded-xl border-2 flex flex-col items-center justify-center gap-2 shadow-md hover:shadow-xl transition-all"
+                            style={getHeatmapTileStyle(
+                              z.intensity,
+                              dominanceByZone.get(z.zone)?.dominance,
+                              dominanceByZone.get(z.zone)?.shares
+                            )}
+                            initial={{ opacity: 0, scale: 0.8 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            transition={{ delay: i * 0.08 }}
+                            whileHover={{ scale: 1.05 }}
+                          >
+                            <MapPin className="w-5 h-5" />
+                            <p className="font-bold text-sm text-center">{z.label}</p>
+                            <p className="text-lg font-bold">{z.intensity}%</p>
+                            {typeof dominanceByZone.get(z.zone)?.dominance === 'number' && (
+                              <p className="text-xs font-semibold opacity-90">
+                                {dominanceByZone.get(z.zone)!.dominance > 0.08
+                                  ? `${displayTeamBName} dominiert`
+                                  : dominanceByZone.get(z.zone)!.dominance < -0.08
+                                    ? `${displayTeamAName} dominiert`
+                                    : 'Ausgeglichen'}
+                              </p>
+                            )}
+                            {showUnassignedInHeatmap && (
+                              <p className="text-[11px] font-medium opacity-85">Grau: ohne Teamzuordnung</p>
+                            )}
+                          </motion.div>
+                        ))}
+                      </div>
+                    </div>
+                  </Card>
+                ))}
+                </div>
+                )}
               </div>
-            </Card>
+            ) : (
+              <Card className="shadow-xl border-2 border-orange-200">
+                <div className="p-8">
+                  <h3 className="text-2xl font-bold mb-6">Aktivitäts-Heatmap</h3>
+                  <div className="grid grid-cols-3 gap-6">
+                    {data.heatmapData.map((zone, index) => (
+                      <motion.div
+                        key={index}
+                        className="p-8 rounded-2xl border-2 flex flex-col items-center justify-center gap-3 shadow-lg hover:shadow-2xl transition-all"
+                        style={getHeatmapTileStyle(zone.intensity)}
+                        initial={{ opacity: 0, scale: 0.8 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        transition={{ delay: index * 0.1 }}
+                        whileHover={{ scale: 1.05 }}
+                      >
+                        <MapPin className="w-8 h-8" />
+                        <p className="font-bold text-lg text-center">{zone.zone}</p>
+                        <p className="text-2xl font-bold">{zone.intensity}%</p>
+                        <p className="text-sm">Aktivität</p>
+                      </motion.div>
+                    ))}
+                  </div>
+                </div>
+              </Card>
+            )}
           </TabsContent>
 
           <TabsContent value="output" className="mt-6">

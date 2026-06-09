@@ -52,6 +52,13 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="Write annotated video with bounding boxes to this path (e.g. out.mp4)",
     )
+    p.add_argument(
+        "--stride",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Process every Nth frame (stride=2 → half the frames, ~2x faster). Default: 1 (all frames).",
+    )
     p.add_argument("--verbose", "-v", action="store_true")
     return p
 
@@ -81,6 +88,8 @@ def main(argv: list[str] | None = None) -> None:
         overrides["detection_imgsz"] = args.imgsz
     if args.no_half:
         overrides["half"] = False
+    if args.stride:
+        overrides["frame_stride"] = args.stride
 
     settings = IngestionSettings(**overrides)  # type: ignore[arg-type]
     if args.device is None:

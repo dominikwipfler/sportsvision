@@ -53,11 +53,6 @@ class TestFilterByRole:
         kept_confs = [d.confidence for d in result]
         assert kept_confs == sorted(kept_confs, reverse=True)
 
-    def test_excess_coaches_pruned(self) -> None:
-        dets = [_det(i, "coach", 0.9 - i * 0.1) for i in range(6)]
-        result = filter_by_role(dets, RoleLimits(max_coaches=4))
-        assert len(result) == 4
-
     def test_unknown_class_no_cap(self) -> None:
         dets = [_det(i, "unknown", 0.5) for i in range(10)]
         result = filter_by_role(dets, RoleLimits())
@@ -99,7 +94,7 @@ class TestFilterByRole:
 
     def test_custom_limits(self) -> None:
         """Verify that custom limits override defaults."""
-        limits = RoleLimits(max_goalkeepers=1, max_referees=1, max_field_players=6, max_coaches=2)
+        limits = RoleLimits(max_goalkeepers=1, max_referees=1, max_field_players=6)
         dets = [
             _det(1, "goalkeeper", 0.9),
             _det(2, "goalkeeper", 0.8),

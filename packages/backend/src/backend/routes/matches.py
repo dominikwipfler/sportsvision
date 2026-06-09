@@ -2,10 +2,11 @@ import asyncio
 import json
 import logging
 from pathlib import Path
+from typing import Any, TypedDict, cast
 
 import cv2
 from fastapi import APIRouter, HTTPException, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from backend.config import settings
@@ -18,6 +19,58 @@ THUMBNAIL_FRAME_INDEX = 42
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+class _HeatmapRow(TypedDict):
+    zone: str
+    cnt: int
+
+
+class _TeamHeatmapRow(TypedDict):
+    team: str
+    zone: str
+    cnt: int
+
+
+class _HeatmapPointRow(TypedDict):
+    x: float
+    y: float
+    team: str
+
+
+def _coerce_heatmap_rows(rows: list[dict[str, object]]) -> list[_HeatmapRow]:
+    normalized: list[_HeatmapRow] = []
+    for row in rows:
+        zone = row.get("zone")
+        cnt = row.get("cnt")
+        if zone is None or cnt is None:
+            continue
+        normalized.append({"zone": str(zone), "cnt": int(cast(Any, cnt))})
+    return normalized
+
+
+def _coerce_team_heatmap_rows(rows: list[dict[str, object]]) -> list[_TeamHeatmapRow]:
+    normalized: list[_TeamHeatmapRow] = []
+    for row in rows:
+        team = row.get("team")
+        zone = row.get("zone")
+        cnt = row.get("cnt")
+        if team is None or zone is None or cnt is None:
+            continue
+        normalized.append({"team": str(team), "zone": str(zone), "cnt": int(cast(Any, cnt))})
+    return normalized
+
+
+def _coerce_heatmap_point_rows(rows: list[dict[str, object]]) -> list[_HeatmapPointRow]:
+    normalized: list[_HeatmapPointRow] = []
+    for row in rows:
+        x = row.get("x")
+        y = row.get("y")
+        team = row.get("team")
+        if x is None or y is None or team is None:
+            continue
+        normalized.append({"x": float(cast(Any, x)), "y": float(cast(Any, y)), "team": str(team)})
+    return normalized
 
 
 def get_absolute_video_path(db_path: str) -> Path:
@@ -157,6 +210,65 @@ def update_match(match_id: str, body: MatchPatch) -> dict:
     return {"ok": True}
 
 
+@router.delete("/matches/{match_id}", status_code=200)
+def delete_match(match_id: str) -> dict:
+    """
+    Remove a match from the UI.
+
+    Deletes: output video, status/meta sidecar files, and the input video if it
+    was uploaded via the frontend (lives in DATA_INPUT_VIDEOS).
+
+    The bulk tracking data (frames, players, formations, …) is kept in DuckDB —
+    it took significant compute to generate and is small compared to video files.
+    Only the matches row itself is removed so the entry no longer appears in the list.
+    """
+    import duckdb as _duckdb
+
+    from backend.meta import META_DIR
+    from backend.routes.upload import DATA_INPUT_VIDEOS, DATA_OUTPUT_VIDEOS
+    from backend.status import STATUS_DIR
+
+    rows = query_duckdb("SELECT video_path FROM matches WHERE match_id = ?", [match_id])
+    if not rows:
+        raise HTTPException(status_code=404, detail=f"Match '{match_id}' not found")
+
+    stored_video_path = rows[0]["video_path"]
+    db_path = Path(settings.duckdb_path)
+
+    # Remove only the matches row so the entry disappears from the list
+    conn = _duckdb.connect(str(db_path))
+    try:
+        conn.execute("DELETE FROM matches WHERE match_id = ?", [match_id])
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Output annotated video
+    output_video = DATA_OUTPUT_VIDEOS / f"{match_id}_annotated.mp4"
+    if output_video.exists():
+        output_video.unlink()
+
+    # Status file
+    status_file = STATUS_DIR / f"{match_id}.status"
+    if status_file.exists():
+        status_file.unlink()
+
+    # Meta JSON
+    meta_file = META_DIR / f"{match_id}.json"
+    if meta_file.exists():
+        meta_file.unlink()
+
+    # Input video — only delete if it was uploaded via the frontend (lives inside DATA_INPUT_VIDEOS)
+    abs_video = get_absolute_video_path(stored_video_path)
+    try:
+        if abs_video.exists() and abs_video.is_relative_to(DATA_INPUT_VIDEOS):
+            abs_video.unlink()
+    except ValueError:
+        pass
+
+    return {"ok": True, "deleted": match_id}
+
+
 @router.get("/matches/{match_id}/stats")
 def get_match_stats(match_id: str):
     """Returns real tracking statistics for a completed match."""
@@ -177,9 +289,18 @@ def get_match_stats(match_id: str):
     player_frames = _scalar(
         "SELECT COUNT(DISTINCT frame_id) AS n FROM players WHERE match_id = ?", match_id
     )
+    field_frames = _scalar(
+        """
+        SELECT COUNT(DISTINCT frame_id) AS n
+        FROM players
+        WHERE match_id = ? AND court_x IS NOT NULL AND court_y IS NOT NULL
+        """,
+        match_id,
+    )
     ball_frames = _scalar("SELECT COUNT(*) AS n FROM ball WHERE match_id = ?", match_id)
 
     player_detection_rate = round(player_frames / total_frames * 100, 1) if total_frames else 0.0
+    field_detection_rate = round(field_frames / total_frames * 100, 1) if total_frames else 0.0
     ball_detection_rate = round(ball_frames / total_frames * 100, 1) if total_frames else 0.0
 
     poss_rows = query_duckdb(
@@ -214,6 +335,148 @@ def get_match_stats(match_id: str):
         [fps, match_id],
     )
 
+    # Heatmap: count player appearances per handball zone, split by court half.
+    # Zones are oriented relative to the attacked goal on each side.
+    # Left half (goal at x=0): facing x=0 → left=high y, right=low y
+    # Right half (goal at x=40): facing x=40 → left=low y, right=high y
+    _zone_order = ["LA", "RL", "RM", "RR", "RA", "KL"]
+    _zone_labels = {
+        "LA": "Linksaußen",
+        "RL": "Rückraum links",
+        "RM": "Rückraum Mitte",
+        "RR": "Rückraum rechts",
+        "RA": "Rechtsaußen",
+        "KL": "Kreisläufer",
+    }
+
+    def _build_heatmap(rows: list[_HeatmapRow]) -> list[dict[str, object]]:
+        max_cnt = max((r["cnt"] for r in rows), default=0)
+        zone_map = {r["zone"]: r["cnt"] for r in rows}
+        return [
+            {
+                "zone": code,
+                "label": _zone_labels[code],
+                "intensity": round(zone_map.get(code, 0) / max_cnt * 100, 1) if max_cnt else 0.0,
+            }
+            for code in _zone_order
+        ]
+
+    def _build_team_heatmap(rows: list[_TeamHeatmapRow]) -> dict[str, list[dict[str, object]]]:
+        by_team: dict[str, dict[str, int]] = {"A": {}, "B": {}, "U": {}}
+        for row in rows:
+            team = row["team"]
+            if team not in by_team:
+                continue
+            zone = row["zone"]
+            by_team[team][zone] = row["cnt"]
+
+        result: dict[str, list[dict[str, object]]] = {}
+        for team in ("A", "B", "U"):
+            result[team] = [
+                {
+                    "team": team,
+                    "zone": code,
+                    "label": _zone_labels[code],
+                    "count": by_team[team].get(code, 0),
+                }
+                for code in _zone_order
+            ]
+        return result
+
+    left_rows = query_duckdb(
+        """
+        SELECT
+            CASE
+                WHEN court_x < 7 AND court_y BETWEEN 5 AND 15 THEN 'KL'
+                WHEN court_x < 12 AND court_y >= 15            THEN 'LA'
+                WHEN court_x < 12 AND court_y <= 5             THEN 'RA'
+                WHEN court_y > 12                              THEN 'RL'
+                WHEN court_y < 8                               THEN 'RR'
+                ELSE 'RM'
+            END AS zone,
+            COUNT(*) AS cnt
+        FROM players
+        WHERE match_id = ? AND court_x IS NOT NULL AND court_x < 20
+        GROUP BY zone
+        """,
+        [match_id],
+    )
+    right_rows = query_duckdb(
+        """
+        SELECT
+            CASE
+                WHEN court_x > 33 AND court_y BETWEEN 5 AND 15 THEN 'KL'
+                WHEN court_x > 28 AND court_y <= 5              THEN 'LA'
+                WHEN court_x > 28 AND court_y >= 15             THEN 'RA'
+                WHEN court_y < 8                                THEN 'RL'
+                WHEN court_y > 12                               THEN 'RR'
+                ELSE 'RM'
+            END AS zone,
+            COUNT(*) AS cnt
+        FROM players
+        WHERE match_id = ? AND court_x IS NOT NULL AND court_x >= 20
+        GROUP BY zone
+        """,
+        [match_id],
+    )
+    left_team_rows = query_duckdb(
+        """
+        SELECT
+            CASE WHEN team IN ('A', 'B') THEN team ELSE 'U' END AS team,
+            CASE
+                WHEN court_x < 7 AND court_y BETWEEN 5 AND 15 THEN 'KL'
+                WHEN court_x < 12 AND court_y >= 15            THEN 'LA'
+                WHEN court_x < 12 AND court_y <= 5             THEN 'RA'
+                WHEN court_y > 12                              THEN 'RL'
+                WHEN court_y < 8                               THEN 'RR'
+                ELSE 'RM'
+            END AS zone,
+            COUNT(*) AS cnt
+        FROM players
+        WHERE match_id = ? AND court_x IS NOT NULL AND court_x < 20
+        GROUP BY team, zone
+        """,
+        [match_id],
+    )
+    right_team_rows = query_duckdb(
+        """
+        SELECT
+            CASE WHEN team IN ('A', 'B') THEN team ELSE 'U' END AS team,
+            CASE
+                WHEN court_x > 33 AND court_y BETWEEN 5 AND 15 THEN 'KL'
+                WHEN court_x > 28 AND court_y <= 5              THEN 'LA'
+                WHEN court_x > 28 AND court_y >= 15             THEN 'RA'
+                WHEN court_y < 8                                THEN 'RL'
+                WHEN court_y > 12                               THEN 'RR'
+                ELSE 'RM'
+            END AS zone,
+            COUNT(*) AS cnt
+        FROM players
+        WHERE match_id = ? AND court_x IS NOT NULL AND court_x >= 20
+        GROUP BY team, zone
+        """,
+        [match_id],
+    )
+    heatmap_point_rows = query_duckdb(
+        """
+        SELECT
+            court_x AS x,
+            court_y AS y,
+            CASE WHEN team IN ('A', 'B') THEN team ELSE 'U' END AS team
+        FROM players
+        WHERE
+            match_id = ?
+            AND court_x IS NOT NULL
+            AND court_y IS NOT NULL
+            AND court_x BETWEEN 0 AND 40
+            AND court_y BETWEEN 0 AND 20
+            AND (frame_id % 100) = 0
+        ORDER BY frame_id
+        LIMIT 12000
+        """,
+        [match_id],
+    )
+
     return {
         "match_id": match_id,
         "total_frames": total_frames,
@@ -222,6 +485,7 @@ def get_match_stats(match_id: str):
         "players_detected": players_detected,
         "ball_detection_rate": ball_detection_rate,
         "player_detection_rate": player_detection_rate,
+        "field_detection_rate": field_detection_rate,
         "possession_a": possession_a,
         "possession_b": possession_b,
         "player_stats": [
@@ -234,7 +498,37 @@ def get_match_stats(match_id: str):
             }
             for r in ps_rows
         ],
+        "heatmap_left": _build_heatmap(_coerce_heatmap_rows(left_rows)),
+        "heatmap_right": _build_heatmap(_coerce_heatmap_rows(right_rows)),
+        "heatmap_left_by_team": _build_team_heatmap(_coerce_team_heatmap_rows(left_team_rows)),
+        "heatmap_right_by_team": _build_team_heatmap(_coerce_team_heatmap_rows(right_team_rows)),
+        "heatmap_points": _coerce_heatmap_point_rows(heatmap_point_rows),
     }
+
+
+@router.get("/matches/{match_id}/video")
+def stream_match_video(match_id: str) -> FileResponse:
+    """
+    Stream the match video with HTTP range-request support for frontend seeking.
+
+    Prefers the annotated output video (with player overlays); falls back to the
+    original uploaded video. Used by the formation scene player in the frontend.
+    """
+    from backend.routes.upload import DATA_OUTPUT_VIDEOS
+
+    annotated = DATA_OUTPUT_VIDEOS / f"{match_id}_annotated.mp4"
+    if annotated.exists():
+        return FileResponse(path=str(annotated), media_type="video/mp4")
+
+    rows = query_duckdb("SELECT video_path FROM matches WHERE match_id = ?", [match_id])
+    if not rows:
+        raise HTTPException(status_code=404, detail="Match not found")
+
+    video_path = get_absolute_video_path(str(rows[0]["video_path"]))
+    if not video_path.exists():
+        raise HTTPException(status_code=404, detail="Video file not found")
+
+    return FileResponse(path=str(video_path), media_type="video/mp4")
 
 
 @router.get("/matches/{match_id}/thumbnail")

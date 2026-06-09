@@ -59,9 +59,13 @@ def iter_sampled_frames(video_path: Path, n_samples: int) -> Iterator[VideoFrame
         cap.release()
 
 
-def iter_frames(video_path: Path) -> Iterator[VideoFrame]:
+def iter_frames(video_path: Path, stride: int = 1) -> Iterator[VideoFrame]:
     """
     Yield one VideoFrame per frame in display order.
+
+    Args:
+        stride: Only yield every Nth frame (stride=2 → half the frames, 2x faster).
+                frame_id reflects the original frame number so timestamps stay correct.
 
     Uses a try/finally so the VideoCapture is always released, even if the
     caller breaks out of the loop early.
@@ -79,13 +83,14 @@ def iter_frames(video_path: Path) -> Iterator[VideoFrame]:
             ok, frame = cap.read()
             if not ok:
                 break
-            yield VideoFrame(
-                frame_id=frame_id,
-                frame=frame,
-                timestamp_s=frame_id / fps,
-                fps=fps,
-                total_frames=total_frames,
-            )
+            if frame_id % stride == 0:
+                yield VideoFrame(
+                    frame_id=frame_id,
+                    frame=frame,
+                    timestamp_s=frame_id / fps,
+                    fps=fps,
+                    total_frames=total_frames,
+                )
             frame_id += 1
     finally:
         cap.release()

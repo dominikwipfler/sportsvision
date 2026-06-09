@@ -48,7 +48,6 @@ CREATE TABLE IF NOT EXISTS possession_phases (
     end_frame     INTEGER NOT NULL,
     start_time_s  DOUBLE  NOT NULL,
     end_time_s    DOUBLE  NOT NULL,
-    duration_s    DOUBLE  NOT NULL GENERATED ALWAYS AS (end_time_s - start_time_s) VIRTUAL,
     PRIMARY KEY (match_id, phase_id)
 );
 
@@ -60,6 +59,42 @@ CREATE INDEX IF NOT EXISTS idx_formations_match_frame
 
 CREATE INDEX IF NOT EXISTS idx_possession_match
     ON possession_phases (match_id, start_frame);
+
+-- Contrastive formation embeddings: one 128-dim vector per team per frame.
+-- Written by wels-score when a formation encoder checkpoint is present.
+-- The formation column mirrors the formations table but uses the contrastive
+-- k-NN classifier instead of rule-based thresholds — more robust to noisy
+-- homography output and missed player detections.
+CREATE TABLE IF NOT EXISTS formation_embeddings (
+    match_id   TEXT    NOT NULL,
+    frame_id   INTEGER NOT NULL,
+    team       TEXT    NOT NULL,
+    formation  TEXT    NOT NULL,   -- k-NN label from ContrastiveFormationClassifier
+    emb_0      FLOAT   NOT NULL,   -- first two dims stored for quick scatter plots
+    emb_1      FLOAT   NOT NULL,
+    PRIMARY KEY (match_id, frame_id, team)
+);
+
+CREATE INDEX IF NOT EXISTS idx_formation_emb_match_frame
+    ON formation_embeddings (match_id, frame_id);
+
+-- Continuous formation scenes: one row per uninterrupted sequence of the same
+-- formation label. Derived from the per-frame formations table after scoring.
+-- Short runs (< _MIN_SCENE_FRAMES actual frames) are excluded to filter noise.
+CREATE TABLE IF NOT EXISTS formation_scenes (
+    match_id      TEXT    NOT NULL,
+    scene_id      INTEGER NOT NULL,
+    team          TEXT    NOT NULL,
+    formation     TEXT    NOT NULL,
+    start_frame   INTEGER NOT NULL,
+    end_frame     INTEGER NOT NULL,
+    start_time_s  DOUBLE  NOT NULL,
+    end_time_s    DOUBLE  NOT NULL,
+    PRIMARY KEY (match_id, scene_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_formation_scenes_match
+    ON formation_scenes (match_id, formation, team);
 """
 
 

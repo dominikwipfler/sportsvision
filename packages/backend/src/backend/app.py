@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.routes import router as matches_router
+from backend.routes.formations import router as formations_router
 from backend.routes.upload import router as upload_router
 from backend.status import all_statuses, register_loop, write_status
 
@@ -43,6 +44,7 @@ app.add_middleware(
 )
 
 app.include_router(matches_router)
+app.include_router(formations_router, prefix="/api/v1")
 app.include_router(upload_router)
 
 
