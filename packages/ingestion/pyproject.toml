@@ -16,6 +16,7 @@ dependencies = [
 # cv: GPU-heavy runtime deps — install on machines that will actually process video.
 # Unit tests (types, storage) work without these; the pipeline stubs enforce this boundary.
 cv = [
+    "pytesseract>=0.3.10",
     "torch>=2.1,<2.11",
     "ultralytics>=8.1",
     "umap-learn>=0.5",

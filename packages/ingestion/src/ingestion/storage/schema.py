@@ -78,6 +78,27 @@ CREATE TABLE IF NOT EXISTS action_labels (
     PRIMARY KEY (match_id, frame_id, track_id)
 );
 
+CREATE TABLE IF NOT EXISTS scoreboard_readings (
+    match_id       VARCHAR NOT NULL,
+    frame_number   INTEGER NOT NULL,
+    timestamp_sec  DOUBLE NOT NULL,
+    game_time      VARCHAR,
+    score_home     INTEGER,
+    score_away     INTEGER,
+    PRIMARY KEY (match_id, frame_number)
+);
+
+CREATE TABLE IF NOT EXISTS goal_events (
+    match_id       VARCHAR NOT NULL,
+    frame_number   INTEGER NOT NULL,
+    timestamp_sec  DOUBLE NOT NULL,
+    game_time      VARCHAR,
+    team           VARCHAR NOT NULL,
+    score_home     INTEGER NOT NULL,
+    score_away     INTEGER NOT NULL,
+    PRIMARY KEY (match_id, frame_number)
+);
+
 -- Indexes for the query patterns in ml.data.features
 CREATE INDEX IF NOT EXISTS idx_players_match_frame ON players (match_id, frame_id);
 CREATE INDEX IF NOT EXISTS idx_ball_match_frame    ON ball    (match_id, frame_id);

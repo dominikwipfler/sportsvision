@@ -26,6 +26,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from ingestion import goal_detector as _goal_detector_mod
+from ingestion import scoreboard_ocr as _scoreboard_mod
 from ingestion.config import IngestionSettings
 from ingestion.pipeline import ball as _ball_mod
 from ingestion.pipeline import court as _court_mod
@@ -206,7 +208,26 @@ class IngestionOrchestrator:
                 if video_writer is not None and annotator is not None:
                     video_writer.write(annotator.annotate(vf.frame, frame_state))
 
-                if vf.frame_id % 100 == 0:
+                if _scoreboard_mod.AVAILABLE and vf.frame_id % 30 == 0:
+                    reading = _scoreboard_mod.extract_scoreboard(
+                        vf.frame, vf.frame_id, vf.timestamp_s
+                    )
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO scoreboard_readings
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        [
+                            match_id,
+                            reading.frame_number,
+                            reading.timestamp_sec,
+                            reading.game_time,
+                            reading.score_home,
+                            reading.score_away,
+                        ],
+                    )
+
+                if vf.frame_id % 1 == 0:
                     logger.info("  frame %d / %d", vf.frame_id, vf.total_frames)
 
         if video_writer is not None:
@@ -217,6 +238,10 @@ class IngestionOrchestrator:
         logger.info("Phase 3: post-processing (velocities + ball carrier)")
         _compute_velocities(conn, match_id, meta.fps)
         _mark_ball_carrier(conn, match_id)
+
+        goals = _goal_detector_mod.detect_goals(conn, match_id)
+        _goal_detector_mod.save_goals(conn, goals)
+        logger.info("Goals detected: %d", len(goals))
         conn.commit()
 
         logger.info("Ingestion complete: %s", match_id)
