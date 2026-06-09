@@ -96,6 +96,49 @@ export async function fetchMatchStats(matchId: string): Promise<MatchStats | nul
   return promise;
 }
 
+export interface ScoreboardReading {
+  frame_number: number;
+  timestamp_sec: number;
+  game_time: string;
+  score_home: number | null;
+  score_away: number | null;
+}
+
+export async function fetchLatestScore(matchId: string): Promise<ScoreboardReading | null> {
+  const res = await fetch(`${BASE}/api/v1/matches/${matchId}/scoreboard`);
+  if (!res.ok) return null;
+  const rows: ScoreboardReading[] = await res.json();
+  const complete = rows.filter(r => r.score_home !== null && r.score_away !== null);
+  return complete.length > 0 ? complete[complete.length - 1] : (rows[rows.length - 1] ?? null);
+}
+
+export interface GoalEvent {
+  frame_number: number;
+  timestamp_sec: number;
+  game_time: string | null;
+  team: 'home' | 'away';
+  score_home: number;
+  score_away: number;
+}
+
+export async function fetchGoals(matchId: string): Promise<GoalEvent[]> {
+  const res = await fetch(`${BASE}/api/v1/matches/${matchId}/goals`);
+  if (!res.ok) return [];
+  return res.json() as Promise<GoalEvent[]>;
+}
+
+export interface ScoreboardData {
+  match_id: string;
+  final_score_home: number | null;
+  final_score_away: number | null;
+  final_game_time: string | null;
+  goals: GoalEvent[];
+}
+
+export async function fetchScoreboardSummary(matchId: string): Promise<ScoreboardData | null> {
+  const res = await fetch(`${BASE}/api/v1/matches/${matchId}/scoreboard/summary`);
+  if (!res.ok) return null;
+  return res.json() as Promise<ScoreboardData>;
 export interface FormationSummary {
   team: string;
   formations: Record<string, number>;

@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pencil, X, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
 import logoImg from '../../imports/Logo.png';
-import { fetchMatches, fetchMatchStats, patchMatch, deleteMatch, MatchMeta, MatchStatus } from './api';
+import { fetchMatches, fetchMatchStats, fetchLatestScore, fetchGoals, patchMatch, deleteMatch, GoalEvent, MatchMeta, MatchStatus } from './api';
 
 
 interface DashboardProps {
@@ -27,6 +27,8 @@ type DashboardMatch = {
     teamB: string;
     score: string;
   };
+  scoreLatest: { home: number | null; away: number | null; time: string } | null;
+  goals: GoalEvent[] | null;
 };
 
 function withTeamNameFallback(name: string | undefined, fallback: 'Team A' | 'Team B'): string {
@@ -52,6 +54,8 @@ function mapApiMatchToDashboard(m: MatchMeta): DashboardMatch {
     successRate: 0,
     thumbnail: `${import.meta.env.VITE_BACKEND_URL || ''}/api/v1/matches/${m.match_id}/thumbnail`,
     teams: { teamA: m.team_a_name || '', teamB: m.team_b_name || '', score: '' },
+    scoreLatest: null,
+    goals: null,
   };
 }
 
@@ -238,6 +242,8 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
   const [error, setError] = useState<string | null>(null);
 
   const statsCache = useRef<Map<string, number>>(new Map());
+  const scoreCache = useRef<Map<string, { home: number | null; away: number | null; time: string } | null>>(new Map());
+  const goalsCache = useRef<Map<string, GoalEvent[]>>(new Map());
 
   const loadMatches = useCallback(async (): Promise<DashboardMatch[]> => {
     const apiMatches = await fetchMatches();
@@ -247,15 +253,31 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
     );
     await Promise.allSettled(
       newDone.map(async m => {
-        const stats = await fetchMatchStats(m.match_id);
+        const [stats, latest, goals] = await Promise.all([
+          fetchMatchStats(m.match_id),
+          fetchLatestScore(m.match_id),
+          fetchGoals(m.match_id),
+        ]);
         if (stats) statsCache.current.set(m.match_id, stats.players_detected);
+        scoreCache.current.set(
+          m.match_id,
+          latest ? { home: latest.score_home, away: latest.score_away, time: latest.game_time } : null,
+        );
+        goalsCache.current.set(m.match_id, goals);
       })
     );
 
     return apiMatches.map(m => {
       const base = mapApiMatchToDashboard(m);
       const players = statsCache.current.get(m.match_id);
-      return players !== undefined ? { ...base, playersDetected: players } : base;
+      const score = scoreCache.current.get(m.match_id);
+      const goals = goalsCache.current.get(m.match_id);
+      return {
+        ...base,
+        playersDetected: players !== undefined ? players : base.playersDetected,
+        scoreLatest: score !== undefined ? score : null,
+        goals: goals ?? null,
+      };
     });
   }, []);
 
@@ -593,6 +615,34 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
                   </div>
                   <span className="text-xs text-gray-500 shrink-0">{match.date ? new Date(match.date).toLocaleDateString('de-DE') : ''}</span>
                 </div>
+
+                {match.scoreLatest && (
+                  <div className="mt-2 flex items-center justify-center gap-3 py-1.5 px-3 bg-gray-50 rounded-lg">
+                    <span className="text-lg font-bold text-gray-900 tabular-nums">
+                      {match.scoreLatest.home ?? '–'}
+                    </span>
+                    <span className="text-xs text-gray-400 font-medium">:{match.scoreLatest.time}</span>
+                    <span className="text-lg font-bold text-gray-900 tabular-nums">
+                      {match.scoreLatest.away ?? '–'}
+                    </span>
+                  </div>
+                )}
+
+                {match.goals && match.goals.length > 0 && (
+                  <div className="mt-2 space-y-0.5">
+                    {match.goals.slice(0, 6).map((g, i) => (
+                      <div key={i} className="flex items-center gap-2 text-xs">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${g.team === 'home' ? 'bg-red-500' : 'bg-blue-500'}`} />
+                        <span className="tabular-nums text-gray-400 w-10 shrink-0">{g.game_time ?? '–:–'}</span>
+                        <span className="text-gray-600">{g.team === 'home' ? (match.teams.teamA || 'Heim') : (match.teams.teamB || 'Gast')}</span>
+                        <span className="ml-auto tabular-nums font-semibold text-gray-800">{g.score_home}:{g.score_away}</span>
+                      </div>
+                    ))}
+                    {match.goals.length > 6 && (
+                      <p className="text-xs text-gray-400 text-center pt-0.5">… und {match.goals.length - 6} weitere</p>
+                    )}
+                  </div>
+                )}
 
                 {match.status === 'done' && (
                   <>

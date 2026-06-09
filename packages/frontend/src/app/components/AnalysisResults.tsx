@@ -5,6 +5,7 @@ import { Badge } from './ui/badge';
 import { motion } from 'motion/react';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene } from './api';
+import { ScoreboardCard } from './ScoreboardCard';
 
 const COURT_X = 40;
 const COURT_Y = 40;
@@ -12,6 +13,7 @@ const COURT_W = 920;
 const COURT_H = 420;
 const DENSITY_GRID_COLS = 46;
 const DENSITY_GRID_ROWS = 21;
+
 
 function formatDuration(seconds: number): string {
   const h = Math.floor(seconds / 3600);
@@ -906,6 +908,11 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
             </div>
           </Card>
         </motion.div>
+      </motion.div>
+
+      {/* Scoreboard & Goal Timeline */}
+      <motion.div variants={itemVariants}>
+        <ScoreboardCard matchId={matchId} teamAName={teamAName} teamBName={teamBName} />
       </motion.div>
 
       {/* Team Colors and Possession */}

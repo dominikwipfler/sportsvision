@@ -13,7 +13,7 @@ from backend.config import settings
 from backend.db import query_duckdb
 from backend.meta import read_meta, write_meta
 from backend.status import all_statuses, read_status, subscribe, unsubscribe, write_status
-from backend.types import MatchMeta
+from backend.types import GoalEvent, MatchMeta, ScoreboardSummary
 
 THUMBNAIL_FRAME_INDEX = 42
 
@@ -506,6 +506,104 @@ def get_match_stats(match_id: str):
     }
 
 
+@router.get("/matches/{match_id}/scoreboard")
+def get_scoreboard(match_id: str):
+    """Returns non-null scoreboard readings (game_time, scores) for a match."""
+    rows = query_duckdb(
+        """
+        SELECT frame_number, timestamp_sec, game_time, score_home, score_away
+        FROM scoreboard_readings
+        WHERE match_id = ? AND game_time IS NOT NULL
+        ORDER BY frame_number
+        """,
+        [match_id],
+    )
+    return [
+        {
+            "frame_number": r["frame_number"],
+            "timestamp_sec": r["timestamp_sec"],
+            "game_time": r["game_time"],
+            "score_home": r["score_home"],
+            "score_away": r["score_away"],
+        }
+        for r in rows
+    ]
+
+
+@router.get("/matches/{match_id}/scoreboard/summary", response_model=ScoreboardSummary)
+def get_scoreboard_summary(match_id: str):
+    """Returns the final score, final game time, and goal timeline for a match."""
+    any_rows = query_duckdb(
+        "SELECT 1 FROM scoreboard_readings WHERE match_id = ? LIMIT 1",
+        [match_id],
+    )
+    if not any_rows:
+        raise HTTPException(status_code=404, detail="No scoreboard readings for this match")
+
+    final_rows = query_duckdb(
+        """
+        SELECT game_time, score_home, score_away
+        FROM scoreboard_readings
+        WHERE match_id = ? AND score_home IS NOT NULL AND score_away IS NOT NULL
+        ORDER BY frame_number DESC
+        LIMIT 1
+        """,
+        [match_id],
+    )
+    final = final_rows[0] if final_rows else None
+
+    goal_rows = query_duckdb(
+        """
+        SELECT frame_number, timestamp_sec, game_time, team, score_home, score_away
+        FROM goal_events
+        WHERE match_id = ?
+        ORDER BY frame_number
+        """,
+        [match_id],
+    )
+
+    return ScoreboardSummary(
+        match_id=match_id,
+        final_score_home=final["score_home"] if final else None,
+        final_score_away=final["score_away"] if final else None,
+        final_game_time=final["game_time"] if final else None,
+        goals=[
+            GoalEvent(
+                frame_number=r["frame_number"],
+                timestamp_sec=r["timestamp_sec"],
+                game_time=r["game_time"],
+                team=r["team"],
+                score_home=r["score_home"],
+                score_away=r["score_away"],
+            )
+            for r in goal_rows
+        ],
+    )
+
+
+@router.get("/matches/{match_id}/goals")
+def get_goals(match_id: str):
+    """Returns detected goal events for a match in chronological order."""
+    rows = query_duckdb(
+        """
+        SELECT frame_number, timestamp_sec, game_time, team, score_home, score_away
+        FROM goal_events
+        WHERE match_id = ?
+        ORDER BY frame_number
+        """,
+        [match_id],
+    )
+    return [
+        {
+            "frame_number": r["frame_number"],
+            "timestamp_sec": r["timestamp_sec"],
+            "game_time": r["game_time"],
+            "team": r["team"],
+            "score_home": r["score_home"],
+            "score_away": r["score_away"],
+        }
+        for r in rows
+    ]
 @router.get("/matches/{match_id}/video")
 def stream_match_video(match_id: str) -> FileResponse:
     """

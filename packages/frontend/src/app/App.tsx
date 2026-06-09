@@ -150,6 +150,7 @@ function App() {
   const [state, setState] = useState<AppState>('dashboard');
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [matchId, setMatchId] = useState<string | null>(null);
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [currentStep, setCurrentStep] = useState('');
   const [analysisData, setAnalysisData] = useState<AnalysisData | null>(null);
