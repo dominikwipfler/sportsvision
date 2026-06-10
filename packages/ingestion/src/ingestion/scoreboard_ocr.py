@@ -13,8 +13,11 @@ Install both before use:
 from __future__ import annotations
 
 import logging
+import os
 import re
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -32,10 +35,20 @@ ROI_HEIGHT: int = 90
 
 _TESSERACT_CONFIG = "--psm 7 -c tessedit_char_whitelist=0123456789:"
 
+# Standard Tesseract install location on Windows (not on PATH by default).
+_WINDOWS_TESSERACT = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+
 try:
     import pytesseract
 
-    pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+    # On Linux/macOS (and in Docker) the `tesseract` binary is found on PATH, so
+    # we leave pytesseract's default alone. Only point it at an explicit binary
+    # when one is configured via TESSERACT_CMD, or on Windows where the default
+    # install isn't on PATH.
+    if _cmd := os.environ.get("TESSERACT_CMD"):
+        pytesseract.pytesseract.tesseract_cmd = _cmd
+    elif sys.platform == "win32" and Path(_WINDOWS_TESSERACT).exists():
+        pytesseract.pytesseract.tesseract_cmd = _WINDOWS_TESSERACT
     AVAILABLE: bool = True
 except ImportError:
     AVAILABLE = False

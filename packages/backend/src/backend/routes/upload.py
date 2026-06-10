@@ -65,8 +65,10 @@ def run_ingestion_pipeline(match_id: str, video_path: str) -> None:
         match_id,
         "--output-video",
         str(output_video),
+        # Inference resolution — bigger = more accurate on distant players, slower.
+        # Tunable via WELS_DETECTION_IMGSZ (640 fast / 960 balanced / 1280 high quality).
         "--imgsz",
-        "640",
+        os.environ.get("WELS_DETECTION_IMGSZ", "640"),
     ]
     if sys.platform in ("darwin", "win32"):
         ingest_cmd += ["--device", "cpu"]

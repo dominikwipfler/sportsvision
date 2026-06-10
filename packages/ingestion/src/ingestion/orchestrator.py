@@ -227,7 +227,7 @@ class IngestionOrchestrator:
                         ],
                     )
 
-                if vf.frame_id % 1 == 0:
+                if vf.frame_id % 100 == 0:
                     logger.info("  frame %d / %d", vf.frame_id, vf.total_frames)
 
         if video_writer is not None:

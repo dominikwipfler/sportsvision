@@ -1,11 +1,13 @@
 FROM python:3.12-slim
 
-# OpenCV (used by the ingestion subprocess) needs these system libs
+# OpenCV (used by the ingestion subprocess) needs these system libs.
+# tesseract-ocr is the system binary behind pytesseract (scoreboard OCR).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libglib2.0-0 \
     curl \
     ffmpeg \
+    tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
 
 # Install uv
@@ -31,6 +33,15 @@ RUN cd packages/ingestion && uv sync --no-dev --extra cv --no-install-project
 
 COPY packages/ingestion/src ./packages/ingestion/src
 RUN cd packages/ingestion && uv sync --no-dev --extra cv
+
+# ── ML (batch scoring) ──────────────────────────────────────────────────────
+# The backend spawns:  packages/ml/.venv/bin/... via `uv run wels-score`.
+# torch is already cached from the ingestion layer; this adds torch-geometric.
+COPY packages/ml/pyproject.toml ./packages/ml/
+RUN cd packages/ml && uv sync --no-dev --no-install-project
+
+COPY packages/ml/src ./packages/ml/src
+RUN cd packages/ml && uv sync --no-dev
 
 # ── Scripts (Google Drive model download) ─────────────────────────────────
 COPY scripts/ ./scripts/

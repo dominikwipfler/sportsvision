@@ -139,6 +139,8 @@ export async function fetchScoreboardSummary(matchId: string): Promise<Scoreboar
   const res = await fetch(`${BASE}/api/v1/matches/${matchId}/scoreboard/summary`);
   if (!res.ok) return null;
   return res.json() as Promise<ScoreboardData>;
+}
+
 export interface FormationSummary {
   team: string;
   formations: Record<string, number>;

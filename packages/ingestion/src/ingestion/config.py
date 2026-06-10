@@ -44,7 +44,7 @@ class IngestionSettings(BaseSettings):
 
     # Storage — absolute paths anchored to repo root
     duckdb_path: Path = _REPO_ROOT / "data/output/duckdb/matches.duckdb"
-    models_dir: Path = _REPO_ROOT / "data/input/models"
+    models_dir: Path = _REPO_ROOT / "data/input/models/ingestion"
 
     # Court calibration JSON file (optional — no court mapping if unset)
     calibration_path: Path | None = None

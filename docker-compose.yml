@@ -17,8 +17,18 @@ services:
       - ./credentials:/app/credentials:ro
     environment:
       WELS_DEBUG: "false"
-      WELS_DEVICE: "cpu"  # change to "cuda" if the host has an NVIDIA GPU + nvidia-container-toolkit
-      WELS_TEAM_WARMUP_FRAMES: "10"  # reduce for CPU-only machines; increase to 150 on GPU
+      WELS_DEVICE: "cuda"  # set to "cpu" if the host has no NVIDIA GPU + nvidia-container-toolkit
+      WELS_TEAM_WARMUP_FRAMES: "150"  # 150 on GPU; reduce to ~10 for CPU-only machines
+      WELS_FRAME_STRIDE: "2"  # process every Nth frame — 2 ≈ 2x faster, 3 ≈ 3x; frame_id/timestamps stay correct
+      WELS_DETECTION_IMGSZ: "960"  # 640 fast / 960 balanced / 1280 high quality — GPU has headroom
+    # GPU passthrough — requires nvidia-container-toolkit on the host.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     restart: unless-stopped
 
   # ── Frontend (React, served by nginx) ────────────────────────────────────

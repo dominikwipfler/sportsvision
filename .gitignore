@@ -61,6 +61,7 @@ local-workspace/
 
 data/
 .mycelium/
+**.mp4
 
 # Google Drive credentials — never commit
 credentials/**

@@ -12,7 +12,7 @@ repos:
     hooks:
       - id: ty-backend
         name: ty typecheck backend
-        entry: cmd /c "cd packages/backend && .venv\Scripts\ty.exe check --config-file ../../ty.toml src/"
+        entry: bash -c 'cd packages/backend && uv run ty check --config-file ../../ty.toml src/'
         language: system
         pass_filenames: false
         files: ^packages/backend/.*\.py$
