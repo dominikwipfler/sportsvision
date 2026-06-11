@@ -11,13 +11,18 @@ Key decisions made vs. POC:
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from ingestion.types import BoundingBox, Detection
 
-_TRACKER_YAML = "botsort.yaml"
+# Use our custom BoT-SORT config (sparseOptFlow GMC, track_buffer=60, ReID) when
+# it exists alongside the package, otherwise fall back to the ultralytics built-in.
+# detection.py lives at  src/ingestion/pipeline/detection.py  →  parents[3] = package root
+_CUSTOM_TRACKER = Path(__file__).resolve().parents[3] / "botsort_custom.yaml"
+_TRACKER_YAML = str(_CUSTOM_TRACKER) if _CUSTOM_TRACKER.exists() else "botsort.yaml"
 
 try:
     import ultralytics

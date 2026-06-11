@@ -34,6 +34,7 @@ from ingestion.pipeline import court as _court_mod
 from ingestion.pipeline import detection as _det_mod
 from ingestion.pipeline import pose as _pose_mod
 from ingestion.pipeline import team as _team_mod
+from ingestion.pipeline import tracking_postprocessing as _postproc
 from ingestion.pipeline.ball import BallDetector
 from ingestion.pipeline.court import CourtMapper
 from ingestion.pipeline.court_reference import COURT_REFERENCE
@@ -235,7 +236,34 @@ class IngestionOrchestrator:
             assert output_video_path is not None
             _ensure_h264(output_video_path)
 
-        logger.info("Phase 3: post-processing (velocities + ball carrier)")
+        logger.info("Phase 3a: ghost track cleanup")
+        n_reassigned, n_dropped = _postproc.filter_ghosts(
+            conn,
+            match_id,
+            ghost_threshold=settings.ghost_threshold,
+            max_reassign_dist=settings.max_reassign_dist,
+        )
+        logger.info("  %d reassigned, %d dropped", n_reassigned, n_dropped)
+
+        logger.info("Phase 3b: track interpolation")
+        n_interpolated = _postproc.interpolate_tracks(conn, match_id)
+        logger.info("  %d rows inserted", n_interpolated)
+
+        if settings.id_switch_max_gap > 0:
+            logger.info("Phase 3c: ID switch detection and merging")
+            switches = _postproc.detect_id_switches(
+                conn,
+                match_id,
+                max_gap=settings.id_switch_max_gap,
+                max_dist=settings.id_switch_max_dist,
+            )
+            if switches:
+                n_merged = _postproc.merge_id_switches(conn, match_id, switches)
+                logger.info("  %d ID switch(es) merged", n_merged)
+            else:
+                logger.info("  no ID switches detected")
+
+        logger.info("Phase 4: post-processing (velocities + ball carrier)")
         _compute_velocities(conn, match_id, meta.fps)
         _mark_ball_carrier(conn, match_id)
 
