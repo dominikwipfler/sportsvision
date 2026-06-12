@@ -95,6 +95,29 @@ CREATE TABLE IF NOT EXISTS formation_scenes (
 
 CREATE INDEX IF NOT EXISTS idx_formation_scenes_match
     ON formation_scenes (match_id, formation, team);
+
+-- Detected offensive plays (Spielzugerkennung, rule-based — see analysis/plays.py).
+-- One row per detected play with start/end timestamps for video seeking.
+-- track_ids is a JSON array of involved track ids; details is a JSON object
+-- with detector metadata and downsampled trajectories for the frontend
+-- field visualisation ({"goal_x": …, "tracks": [{"track_id", "points": [[t,x,y],…]}]}).
+CREATE TABLE IF NOT EXISTS play_events (
+    match_id      TEXT    NOT NULL,
+    event_id      INTEGER NOT NULL,
+    play_type     TEXT    NOT NULL,   -- 'kreuzen' | 'einlaeufer' | 'tempogegenstoss'
+    team          TEXT    NOT NULL,   -- attacking team: 'A' | 'B'
+    start_frame   INTEGER NOT NULL,
+    end_frame     INTEGER NOT NULL,
+    start_time_s  DOUBLE  NOT NULL,
+    end_time_s    DOUBLE  NOT NULL,
+    confidence    DOUBLE  NOT NULL,   -- heuristic 0..1
+    track_ids     TEXT    NOT NULL,   -- JSON array
+    details       TEXT,               -- JSON object
+    PRIMARY KEY (match_id, event_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_play_events_match
+    ON play_events (match_id, play_type, team);
 """
 
 

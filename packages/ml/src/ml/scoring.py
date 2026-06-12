@@ -5,7 +5,7 @@ Run this after wels-ingest and (optionally) wels-train:
 
     wels-score <match_id>
 
-Three outputs are written to DuckDB:
+Four outputs are written to DuckDB:
 
   action_predictions  — per-frame action probabilities for the ball carrier
                         (requires a trained checkpoint; skipped if none exists)
@@ -16,17 +16,23 @@ Three outputs are written to DuckDB:
   possession_phases   — smoothed possession phases with start/end timestamps
                         (derived from has_ball column, no checkpoint needed)
 
+  play_events         — detected offensive plays (Kreuzen, Einläufer,
+                        Tempogegenstoß) with start/end timestamps
+                        (rule-based on court coordinates, no checkpoint needed)
+
 The backend reads from these tables. No on-the-fly inference at request time.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
 import duckdb
 
 from ml.analysis import formation as formation_classifier
+from ml.analysis import plays as play_detector
 from ml.analysis.possession import PossessionPhase, detect_phases
 from ml.config import MLSettings
 from ml.storage.schema import connect
@@ -104,19 +110,22 @@ class MatchScorer:
         logger.info("Scoring match: %s", match_id)
 
         if self._predictor is not None:
-            logger.info("Step 1/3: action predictions")
+            logger.info("Step 1/4: action predictions")
             _score_actions(conn, match_id, self._predictor, self._settings)
         else:
-            logger.info("Step 1/3: action predictions — skipped (no checkpoint)")
+            logger.info("Step 1/4: action predictions — skipped (no checkpoint)")
 
-        logger.info("Step 2/3: formation classification")
+        logger.info("Step 2/4: formation classification")
         _classify_formations(conn, match_id, self._formation_clf)
 
-        logger.info("Step 2b/3: formation scene aggregation")
+        logger.info("Step 2b/4: formation scene aggregation")
         _aggregate_formation_scenes(conn, match_id, fps)
 
-        logger.info("Step 3/3: possession phases")
+        logger.info("Step 3/4: possession phases")
         _detect_possession(conn, match_id, fps, self._settings)
+
+        logger.info("Step 4/4: play detection")
+        detect_play_events(conn, match_id, fps)
 
         conn.commit()
         conn.close()
@@ -500,6 +509,83 @@ def _detect_possession(
 
 
 # ---------------------------------------------------------------------------
+# Step 4 — Play detection (Spielzugerkennung)
+# ---------------------------------------------------------------------------
+
+
+def detect_play_events(conn: duckdb.DuckDBPyConnection, match_id: str, fps: float) -> None:
+    """
+    Run the rule-based play detectors and write play_events rows.
+
+    Reads court-mapped player positions (the homography output). Timestamps
+    come from the frames table; frame_id / fps is the fallback for frames
+    missing there. Public because wels-plays (cli_plays.py) reuses it for
+    standalone runs.
+    """
+    rows = conn.execute(
+        """
+        SELECT p.frame_id,
+               COALESCE(f.timestamp_s, p.frame_id / ?) AS timestamp_s,
+               p.track_id, p.team, p.court_x, p.court_y
+        FROM players p
+        LEFT JOIN frames f
+          ON f.match_id = p.match_id AND f.frame_id = p.frame_id
+        WHERE p.match_id = ? AND p.court_x IS NOT NULL AND p.on_court = TRUE
+        ORDER BY p.frame_id
+        """,
+        [fps, match_id],
+    ).fetchall()
+
+    row_dicts = [
+        {
+            "frame_id": int(r[0]),
+            "timestamp_s": float(r[1]),
+            "track_id": int(r[2]),
+            "team": str(r[3]),
+            "x": float(r[4]),
+            "y": float(r[5]),
+        }
+        for r in rows
+    ]
+
+    events = play_detector.detect_plays(row_dicts)
+
+    # Idempotent for standalone wels-plays runs (MatchScorer already cleared)
+    conn.execute("DELETE FROM play_events WHERE match_id = ?", [match_id])
+    if events:
+        conn.executemany(
+            """
+            INSERT INTO play_events
+                (match_id, event_id, play_type, team, start_frame, end_frame,
+                 start_time_s, end_time_s, confidence, track_ids, details)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            [
+                (
+                    match_id,
+                    event_id,
+                    e.play_type,
+                    e.team,
+                    e.start_frame,
+                    e.end_frame,
+                    e.start_time_s,
+                    e.end_time_s,
+                    e.confidence,
+                    json.dumps(e.track_ids),
+                    json.dumps(e.details),
+                )
+                for event_id, e in enumerate(events)
+            ],
+        )
+    conn.commit()
+
+    by_type: dict[str, int] = {}
+    for e in events:
+        by_type[e.play_type] = by_type.get(e.play_type, 0) + 1
+    logger.info("  %d play events written (%s)", len(events), by_type or "none")
+
+
+# ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
@@ -512,6 +598,7 @@ def _clear_match(conn: duckdb.DuckDBPyConnection, match_id: str) -> None:
         "formation_embeddings",
         "formation_scenes",
         "possession_phases",
+        "play_events",
     ):
         conn.execute(f"DELETE FROM {table} WHERE match_id = ?", [match_id])
     conn.commit()
