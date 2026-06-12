@@ -104,7 +104,7 @@ CREATE INDEX IF NOT EXISTS idx_formation_scenes_match
 CREATE TABLE IF NOT EXISTS play_events (
     match_id      TEXT    NOT NULL,
     event_id      INTEGER NOT NULL,
-    play_type     TEXT    NOT NULL,   -- 'kreuzen' | 'einlaeufer' | 'tempogegenstoss'
+    play_type     TEXT    NOT NULL,   -- 'kreuzen' | 'einlaeufer' | 'parallelstoss' | 'tempogegenstoss'
     team          TEXT    NOT NULL,   -- attacking team: 'A' | 'B'
     start_frame   INTEGER NOT NULL,
     end_frame     INTEGER NOT NULL,

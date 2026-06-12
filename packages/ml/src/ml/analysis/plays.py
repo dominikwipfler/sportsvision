@@ -4,12 +4,19 @@ Rule-based play detection (Spielzugerkennung) on top-view court coordinates.
 Detects offensive plays from the homography-mapped player positions in DuckDB
 (players.court_x / court_y, court 40m x 20m, goals at x=0 and x=40):
 
-  "kreuzen"          two attackers swap lateral positions in front of the
-                     defence (crossing / Kreuzen)
+  "kreuzen"          two attackers swap their lateral order in front of the
+                     defence — both the simultaneous scissors crossing and the
+                     sequential swap (Hinterlaufen); see details["variante"]
   "einlaeufer"       a backcourt attacker runs in towards the 6m circle
                      (Einläufer / Kreisläufer-Einlauf)
+  "parallelstoss"    two adjacent backcourt attackers push towards the goal
+                     together (Druck machen)
   "tempogegenstoss"  the whole team moves quickly from its own half into the
                      opponent half (fast break)
+
+Event boundaries are derived from movement phases: a play starts when the
+first involved player leaves his standing position and ends when all involved
+players come to rest again (capped, see _MOVE_LOOKBACK_S).
 
 Everything in this module is a pure function — no DB, no GPU. SQL reads and
 play_events writes live in ml.scoring (single DB-writer convention).
@@ -51,12 +58,29 @@ _MIN_SEGMENT_S = 1.0  # discard segments shorter than this
 _MIN_SEGMENT_POINTS = 5
 _SMOOTH_WINDOW = 5  # centred moving-average window (samples) for x/y smoothing
 
+# ByteTrack drops and re-issues track ids constantly (~1000 ids for 14 players
+# in 2 minutes), so one run by one player often spans several ids. Fragments
+# are stitched back together when a new fragment starts shortly after another
+# ends, close to its last position. Conservative thresholds + an ambiguity
+# margin avoid joining two different players during an occlusion hand-off.
+_STITCH_MAX_GAP_S = 0.7  # max time gap between fragment end and start
+_STITCH_BASE_DIST = 1.0  # m — base distance allowance at gap 0
+_STITCH_SPEED = 2.5  # m/s — allowance grows with the gap duration
+_STITCH_MAX_DIST = 2.5  # m — hard cap of the allowance
+_STITCH_AMBIGUITY_MARGIN = 0.8  # m — runner-up must be this much farther
+
 # ---------------------------------------------------------------------------
 # Attack-context thresholds
 # ---------------------------------------------------------------------------
 
 _CONTEXT_BIN_S = 1.0  # time resolution of attack-context inference
 _CONTEXT_MIN_POINTS = 3  # min positions per team per bin
+_CONTEXT_MAX_HOLE_S = 2.0  # bridge holes up to this between identical contexts
+# Once an attack is established it persists through bins where the margin
+# collapses (deep attacks intermingle attackers and defenders, so the
+# mean-distance separation degrades). Switching the attacking team at the
+# same goal needs this many consecutive bins of clear opposite evidence.
+_CONTEXT_SWITCH_BINS = 2
 # A positional attack clusters all players near one goal. If the median x of
 # all players sits between these bounds the situation is transition/unclear.
 _CONTEXT_GOAL_NEAR_X = 14.0
@@ -65,16 +89,58 @@ _CONTEXT_GOAL_NEAR_X = 14.0
 _CONTEXT_MIN_MARGIN = 1.0
 
 # ---------------------------------------------------------------------------
-# Kreuzen (crossing) thresholds
+# Kreuzen / Positionstausch (lateral order swap) thresholds
+#
+# Covers both variants: the simultaneous scissors crossing AND the sequential
+# swap ("Hinterlaufen" — one player vacates his lane, a teammate fills it).
+# The sequential variant has no moment where both players sprint in opposite
+# directions, so only ONE player must be running; instead a swap must show a
+# clear lateral separation on both sides of the order flip to reject jitter.
 # ---------------------------------------------------------------------------
 
-_CROSS_MIN_OVERLAP_S = 0.8  # two tracks must coexist at least this long
-_CROSS_MIN_SPEED = 1.2  # m/s — both players must actually be running
-_CROSS_MAX_DIST = 2.5  # m — max distance between players at the swap moment
-_CROSS_ZONE_MIN = 4.5  # m — distance band to the attacked goal where
-_CROSS_ZONE_MAX = 16.0  # backcourt crossings happen (outside circle, inside 9m+)
-_CROSS_WINDOW_S = 1.5  # event window: crossing time +/- this
-_CROSS_MIN_DEFENDERS = 2  # local fallback: defenders between crossers and goal
+_SWAP_MIN_OVERLAP_S = 0.8  # two tracks must coexist at least this long
+_SWAP_MIN_SPEED = 1.0  # m/s — at least one player running at the flip
+_SWAP_MAX_DIST = 4.0  # m — pass-by distance (depth offset when running behind)
+_SWAP_MIN_SEPARATION = 1.5  # m — clear lateral order before AND after the flip
+_SWAP_CONTEXT_S = 2.0  # s — window around the flip to measure separation
+_SWAP_ZONE_MIN = 4.0  # m — distance band to the attacked goal where
+_SWAP_ZONE_MAX = 17.0  # backcourt position swaps happen
+_SWAP_MAX_WINDOW_S = 3.5  # s — hard cap of the event window around the flip
+_SWAP_REARM_S = 1.0  # s — ignore further flips of the same pair for this long
+_SWAP_MIN_DEFENDERS = 2  # no-context fallback: defensive screen required
+# Both players must really change position during the event — a runner passing
+# a *standing* teammate flips the lateral order too, but is not a swap.
+_SWAP_MIN_PARTNER_MOVE = 1.0  # m net displacement of each player
+# Both running fast, opposite lateral directions, passing close ⇒ the classic
+# scissors crossing — reported with higher confidence (details["variante"]).
+_SWAP_SCISSORS_SPEED = 1.2
+_SWAP_SCISSORS_DIST = 2.5
+
+# ---------------------------------------------------------------------------
+# Movement-phase event boundaries
+#
+# A play starts when the first involved player leaves his standing position
+# and ends when all involved players come to rest again — instead of a fixed
+# window around the trigger moment. Implemented as a walk along the speed
+# series away from the trigger sample.
+# ---------------------------------------------------------------------------
+
+_REST_SPEED = 0.8  # m/s — below this a player counts as standing
+_MOVE_LOOKBACK_S = 3.0  # s — max extension of an event into past/future
+
+# ---------------------------------------------------------------------------
+# Parallelstoß (parallel thrust) thresholds
+# ---------------------------------------------------------------------------
+
+_PUSH_MIN_OVERLAP_S = 1.0  # s — both tracks must coexist at least this long
+_PUSH_WINDOW_S = 2.5  # s — both must gain depth within this window
+_PUSH_MIN_APPROACH = 2.0  # m — distance gained towards the goal, each player
+_PUSH_MIN_SPEED = 1.2  # m/s — peak speed of each player during the push
+_PUSH_LATERAL_MIN = 1.5  # m — adjacent lanes (not the same player twice)
+_PUSH_LATERAL_MAX = 8.0
+_PUSH_ZONE_MIN_START = 7.0  # m — start in the backcourt, not at the circle
+_PUSH_ZONE_MAX = 17.0
+_PUSH_REARM_S = 1.0  # s — suppress re-triggering right after an event
 
 # ---------------------------------------------------------------------------
 # Einläufer (run-in towards the circle) thresholds
@@ -87,7 +153,7 @@ _RUNIN_MAX_RUN_S = 5.0  # s — approach must happen within this window
 _RUNIN_MONOTONIC_FRAC = 0.7  # fraction of samples that must move goal-wards
 _RUNIN_HOLD_S = 1.0  # s — player stays near the circle afterwards
 _RUNIN_HOLD_DIST = 8.5  # m — "near the circle" for the hold check
-_RUNIN_MAX_START_DIST = 16.0  # m — run starts inside the attack space (not a counter)
+_RUNIN_MAX_START_DIST = 17.0  # m — run starts inside the attack space (not a counter)
 
 # ---------------------------------------------------------------------------
 # Tempogegenstoß (fast break) thresholds
@@ -155,7 +221,7 @@ class AttackContext:
 class PlayEvent:
     """A detected play with timestamps, involved tracks and UI metadata."""
 
-    play_type: str  # 'kreuzen' | 'einlaeufer' | 'tempogegenstoss'
+    play_type: str  # 'kreuzen' | 'einlaeufer' | 'parallelstoss' | 'tempogegenstoss'
     team: str  # attacking team: 'A' | 'B'
     start_frame: int
     end_frame: int
@@ -184,18 +250,77 @@ def _moving_average(values: list[float], window: int) -> list[float]:
     return out
 
 
+def _majority_team(chunk: list[dict[str, Any]]) -> str:
+    """Majority team label of a row chunk (robust against per-frame flicker)."""
+    counts: dict[str, int] = {}
+    for r in chunk:
+        counts[str(r["team"])] = counts.get(str(r["team"]), 0) + 1
+    return max(counts, key=lambda k: counts[k])
+
+
+def _stitch_fragments(
+    fragments: list[list[dict[str, Any]]],
+) -> list[list[dict[str, Any]]]:
+    """
+    Join track fragments that continue each other across a track-id break.
+
+    A fragment attaches to a chain when it starts shortly after the chain ends,
+    near the chain's last position, with a compatible team label. When two
+    chains compete for the same fragment without a clear distance winner, no
+    stitch happens — a wrong join would swap player identities, which is worse
+    than a missed one.
+    """
+    fragments = sorted(fragments, key=lambda c: c[0]["timestamp_s"])
+    chains: list[list[dict[str, Any]]] = []
+
+    for frag in fragments:
+        t_start = float(frag[0]["timestamp_s"])
+        fx, fy = float(frag[0]["x"]), float(frag[0]["y"])
+        frag_team = _majority_team(frag)
+
+        best: list[dict[str, Any]] | None = None
+        best_d = float("inf")
+        runner_up = float("inf")
+        for chain in chains:
+            last = chain[-1]
+            gap = t_start - float(last["timestamp_s"])
+            if not (0.0 < gap <= _STITCH_MAX_GAP_S):
+                continue
+            chain_team = _majority_team(chain[-min(len(chain), 15) :])
+            if frag_team in ("A", "B") and chain_team in ("A", "B") and frag_team != chain_team:
+                continue
+            d = _dist(float(last["x"]), float(last["y"]), fx, fy)
+            if d > min(_STITCH_BASE_DIST + _STITCH_SPEED * gap, _STITCH_MAX_DIST):
+                continue
+            if d < best_d:
+                runner_up = best_d
+                best, best_d = chain, d
+            else:
+                runner_up = min(runner_up, d)
+
+        if best is not None and runner_up - best_d >= _STITCH_AMBIGUITY_MARGIN:
+            best.extend(frag)
+        else:
+            chains.append(list(frag))
+
+    return chains
+
+
 def build_segments(
     rows: list[dict[str, Any]],
     max_gap_s: float = _MAX_GAP_S,
     min_duration_s: float = _MIN_SEGMENT_S,
     min_points: int = _MIN_SEGMENT_POINTS,
     smooth_window: int = _SMOOTH_WINDOW,
+    stitch: bool = True,
 ) -> list[TrackSegment]:
     """
     Convert raw per-frame player rows into smoothed track segments.
 
-    Tracks are split at detection gaps > max_gap_s (YOLO/ByteTrack tracks break
-    often; a re-used track_id after a long gap is usually a different player).
+    Tracks are split at detection gaps > max_gap_s (a re-used track_id after a
+    long gap is usually a different player), then fragments of *different*
+    track ids that continue each other are stitched back together — ByteTrack
+    re-issues ids constantly, and plays regularly span such breaks.
     The per-frame team label flickers, so each segment gets the majority label.
     Velocities are derived from the smoothed positions because the velocity
     columns in DuckDB are unpopulated.
@@ -204,58 +329,64 @@ def build_segments(
     for row in rows:
         by_track.setdefault(int(row["track_id"]), []).append(row)
 
-    segments: list[TrackSegment] = []
-    for track_id, track_rows in by_track.items():
+    # Step 1: contiguous fragments per track id (split at time gaps).
+    # Short fragments are kept — they may complete a chain when stitched.
+    fragments: list[list[dict[str, Any]]] = []
+    for track_rows in by_track.values():
         track_rows.sort(key=lambda r: r["frame_id"])
-
-        # Split at time gaps
         chunks: list[list[dict[str, Any]]] = [[track_rows[0]]]
         for prev, cur in pairwise(track_rows):
             if cur["timestamp_s"] - prev["timestamp_s"] > max_gap_s:
                 chunks.append([])
             chunks[-1].append(cur)
+        fragments.extend(chunks)
 
-        for chunk in chunks:
-            if len(chunk) < min_points:
-                continue
-            duration = chunk[-1]["timestamp_s"] - chunk[0]["timestamp_s"]
-            if duration < min_duration_s:
-                continue
+    # Step 2: stitch fragments across track-id breaks
+    chains = _stitch_fragments(fragments) if stitch else fragments
 
-            times = [float(r["timestamp_s"]) for r in chunk]
-            xs = _moving_average([float(r["x"]) for r in chunk], smooth_window)
-            ys = _moving_average([float(r["y"]) for r in chunk], smooth_window)
+    # Step 3: smooth, derive velocities, majority-vote the team
+    segments: list[TrackSegment] = []
+    for chunk in chains:
+        if len(chunk) < min_points:
+            continue
+        duration = chunk[-1]["timestamp_s"] - chunk[0]["timestamp_s"]
+        if duration < min_duration_s:
+            continue
 
-            # Central-difference velocities
-            n = len(times)
-            vxs = [0.0] * n
-            vys = [0.0] * n
-            for i in range(n):
-                lo = max(0, i - 1)
-                hi = min(n - 1, i + 1)
-                dt = times[hi] - times[lo]
-                if dt > 0:
-                    vxs[i] = (xs[hi] - xs[lo]) / dt
-                    vys[i] = (ys[hi] - ys[lo]) / dt
+        times = [float(r["timestamp_s"]) for r in chunk]
+        xs = _moving_average([float(r["x"]) for r in chunk], smooth_window)
+        ys = _moving_average([float(r["y"]) for r in chunk], smooth_window)
 
-            # Majority team label (robust against per-frame flicker)
-            counts: dict[str, int] = {}
-            for r in chunk:
-                counts[str(r["team"])] = counts.get(str(r["team"]), 0) + 1
-            team = max(counts, key=lambda k: counts[k])
+        # Central-difference velocities
+        n = len(times)
+        vxs = [0.0] * n
+        vys = [0.0] * n
+        for i in range(n):
+            lo = max(0, i - 1)
+            hi = min(n - 1, i + 1)
+            dt = times[hi] - times[lo]
+            if dt > 0:
+                vxs[i] = (xs[hi] - xs[lo]) / dt
+                vys[i] = (ys[hi] - ys[lo]) / dt
 
-            segments.append(
-                TrackSegment(
-                    track_id=track_id,
-                    team=team,
-                    frame_ids=[int(r["frame_id"]) for r in chunk],
-                    times=times,
-                    xs=xs,
-                    ys=ys,
-                    vxs=vxs,
-                    vys=vys,
-                )
+        # The chain keeps the id of its most frequent constituent track
+        id_counts: dict[int, int] = {}
+        for r in chunk:
+            id_counts[int(r["track_id"])] = id_counts.get(int(r["track_id"]), 0) + 1
+        track_id = max(id_counts, key=lambda k: id_counts[k])
+
+        segments.append(
+            TrackSegment(
+                track_id=track_id,
+                team=_majority_team(chunk),
+                frame_ids=[int(r["frame_id"]) for r in chunk],
+                times=times,
+                xs=xs,
+                ys=ys,
+                vxs=vxs,
+                vys=vys,
             )
+        )
 
     segments.sort(key=lambda s: s.start_s)
     return segments
@@ -272,26 +403,38 @@ def infer_attack_contexts(
     for most matches): both teams cluster near one goal; the defending team
     stands compactly at the circle, so the team with the *larger* mean distance
     to that goal is attacking.
+
+    Only A/B rows enter the statistics — 'unknown' tracks are mostly referees
+    and noise and would skew the cluster median.
+
+    The mean-distance separation degrades as the attack pushes deep (attackers
+    end up between the defenders), so an established context *persists* while
+    the cluster stays near the same goal: weak or contradictory single bins
+    keep the current attacking team, and switching the team at the same goal
+    requires _CONTEXT_SWITCH_BINS consecutive bins of clear opposite evidence.
+    Short holes between identical contexts (occlusion, zoom, failed homography
+    for a moment) are bridged so detectors do not lose events at the seams.
     """
     if not rows:
         return []
 
     t_max = max(float(r["timestamp_s"]) for r in rows)
     n_bins = int(t_max / bin_s) + 1
-    bins: list[dict[str, list[float]]] = [{"all": [], "A": [], "B": []} for _ in range(n_bins)]
+    bins: list[dict[str, list[float]]] = [{"A": [], "B": []} for _ in range(n_bins)]
     for r in rows:
-        b = bins[int(float(r["timestamp_s"]) / bin_s)]
-        x = float(r["x"])
-        b["all"].append(x)
         team = str(r["team"])
-        if team in ("A", "B"):
-            b[team].append(x)
-
-    contexts: list[AttackContext] = []
-    for i, b in enumerate(bins):
-        if len(b["A"]) < _CONTEXT_MIN_POINTS or len(b["B"]) < _CONTEXT_MIN_POINTS:
+        if team not in ("A", "B"):
             continue
-        xs_all = sorted(b["all"])
+        bins[int(float(r["timestamp_s"]) / bin_s)][team].append(float(r["x"]))
+
+    # Per-bin verdicts: (goal_x, leading_team, margin) when the cluster sits
+    # near one goal, else None.
+    verdicts: list[tuple[float, str, float] | None] = []
+    for b in bins:
+        if len(b["A"]) < _CONTEXT_MIN_POINTS or len(b["B"]) < _CONTEXT_MIN_POINTS:
+            verdicts.append(None)
+            continue
+        xs_all = sorted(b["A"] + b["B"])
         median_x = xs_all[len(xs_all) // 2]
 
         if median_x < _CONTEXT_GOAL_NEAR_X:
@@ -299,21 +442,61 @@ def infer_attack_contexts(
         elif median_x > COURT_LENGTH - _CONTEXT_GOAL_NEAR_X:
             goal_x = COURT_LENGTH
         else:
-            continue  # transition / unclear
+            verdicts.append(None)  # transition / unclear
+            continue
 
         mean_dist_a = sum(abs(x - goal_x) for x in b["A"]) / len(b["A"])
         mean_dist_b = sum(abs(x - goal_x) for x in b["B"]) / len(b["B"])
-        if abs(mean_dist_a - mean_dist_b) < _CONTEXT_MIN_MARGIN:
-            continue  # no clear attacker/defender separation
+        leading = "A" if mean_dist_a > mean_dist_b else "B"
+        verdicts.append((goal_x, leading, abs(mean_dist_a - mean_dist_b)))
 
-        contexts.append(
-            AttackContext(
-                start_s=i * bin_s,
-                end_s=(i + 1) * bin_s,
-                goal_x=goal_x,
-                attacking_team="A" if mean_dist_a > mean_dist_b else "B",
+    # Persistence pass: assign each bin an effective (goal, team) or None
+    contexts: list[AttackContext] = []
+    current: tuple[float, str] | None = None
+    opposite_streak = 0
+
+    def _append(i: int, goal_x: float, team: str) -> None:
+        last = contexts[-1] if contexts else None
+        if (
+            last is not None
+            and last.goal_x == goal_x
+            and last.attacking_team == team
+            and i * bin_s - last.end_s <= _CONTEXT_MAX_HOLE_S
+        ):
+            last.end_s = (i + 1) * bin_s
+        else:
+            contexts.append(
+                AttackContext(
+                    start_s=i * bin_s, end_s=(i + 1) * bin_s, goal_x=goal_x, attacking_team=team
+                )
             )
-        )
+
+    for i, verdict in enumerate(verdicts):
+        if verdict is None:
+            # Cluster dissolved or moved — the attack is over
+            current = None
+            opposite_streak = 0
+            continue
+
+        goal_x, leading, margin = verdict
+        strong = margin >= _CONTEXT_MIN_MARGIN
+
+        if current is not None and current[0] == goal_x:
+            if strong and leading != current[1]:
+                opposite_streak += 1
+                if opposite_streak >= _CONTEXT_SWITCH_BINS:
+                    current = (goal_x, leading)
+                    opposite_streak = 0
+            else:
+                opposite_streak = 0
+            _append(i, current[0], current[1])
+        elif strong:
+            current = (goal_x, leading)
+            opposite_streak = 0
+            _append(i, goal_x, leading)
+        else:
+            current = None  # weak evidence at a new goal opens nothing
+
     return contexts
 
 
@@ -364,8 +547,56 @@ def _goal_dist(x: float, y: float, goal_x: float) -> float:
     return _dist(x, y, goal_x, COURT_WIDTH / 2)
 
 
+def _speed(seg: TrackSegment, k: int) -> float:
+    return (seg.vxs[k] ** 2 + seg.vys[k] ** 2) ** 0.5
+
+
+def _movement_start_idx(seg: TrackSegment, k: int) -> int:
+    """
+    Walk backwards from sample k to where the player was last standing.
+
+    This is the event-boundary rule: a play starts when the involved player
+    leaves his (near-)stationary position, not at the trigger moment itself.
+    Capped at _MOVE_LOOKBACK_S so a player who never stops does not drag the
+    event window arbitrarily far into the past.
+    """
+    i = k
+    while (
+        i > 0
+        and seg.times[k] - seg.times[i - 1] <= _MOVE_LOOKBACK_S
+        and _speed(seg, i - 1) >= _REST_SPEED
+    ):
+        i -= 1
+    return i
+
+
+def _movement_end_idx(seg: TrackSegment, k: int) -> int:
+    """Walk forwards from sample k until the player comes to rest (see above)."""
+    i = k
+    n = len(seg.times)
+    while (
+        i < n - 1
+        and seg.times[i + 1] - seg.times[k] <= _MOVE_LOOKBACK_S
+        and _speed(seg, i + 1) >= _REST_SPEED
+    ):
+        i += 1
+    return i
+
+
+def _index_at_time(seg: TrackSegment, t: float) -> int:
+    """Index of the first sample at or after time t (clamped to the segment)."""
+    return min(bisect.bisect_left(seg.times, t), len(seg.times) - 1)
+
+
+def _displacement(seg: TrackSegment, t0: float, t1: float) -> float:
+    """Net positional displacement of a segment between two times."""
+    i0 = _index_at_time(seg, t0)
+    i1 = _index_at_time(seg, t1)
+    return _dist(seg.xs[i0], seg.ys[i0], seg.xs[i1], seg.ys[i1])
+
+
 # ---------------------------------------------------------------------------
-# Detector 1 — Kreuzen (crossing)
+# Detector 1 — Kreuzen / Positionstausch (lateral order swap)
 # ---------------------------------------------------------------------------
 
 
@@ -377,11 +608,17 @@ def detect_kreuzen(
     """
     Two same-team attackers swap their lateral (y) order in front of the goal.
 
-    Required at the swap moment: both players run (>= _CROSS_MIN_SPEED) with
-    opposite lateral directions, pass within _CROSS_MAX_DIST of each other, and
-    are inside the backcourt attack band of the attacked goal. The attacked
-    goal comes from the attack context; without context a local fallback
-    requires defenders between the crossers and the nearest goal.
+    Covers both variants of a position swap:
+      - scissors crossing: both sprint past each other (classic Kreuzen), and
+      - sequential swap ("Hinterlaufen"): one player vacates his lane while a
+        teammate runs in behind him — there is no moment where both move fast
+        in opposite directions, so only one running player is required.
+
+    A flip of the y-order only counts when the pair was clearly separated
+    before AND after the flip (jitter rejection), passes within
+    _SWAP_MAX_DIST, and sits in the backcourt band of the attacked goal.
+    All flips of a pair are reported (a long possession can contain several),
+    with a re-arm time so one swap is not double-counted.
     """
     events: list[PlayEvent] = []
     by_team: dict[str, list[TrackSegment]] = {}
@@ -398,7 +635,7 @@ def detect_kreuzen(
                 # Quick temporal overlap rejection
                 if (
                     min(seg_a.end_s, seg_b.end_s) - max(seg_a.start_s, seg_b.start_s)
-                    < _CROSS_MIN_OVERLAP_S
+                    < _SWAP_MIN_OVERLAP_S
                 ):
                     continue
 
@@ -406,82 +643,136 @@ def detect_kreuzen(
                 if len(common) < 2:
                     continue
 
-                event = _find_crossing(seg_a, seg_b, common, contexts, frame_positions, team)
-                if event is not None:
-                    events.append(event)
+                events.extend(
+                    _find_position_swaps(seg_a, seg_b, common, contexts, frame_positions, team)
+                )
 
     return events
 
 
-def _find_crossing(
+def _find_position_swaps(
     seg_a: TrackSegment,
     seg_b: TrackSegment,
     common_frames: list[int],
     contexts: list[AttackContext],
     frame_positions: dict[int, dict[str, list[tuple[float, float]]]],
     team: str,
-) -> PlayEvent | None:
-    """Scan the shared frames of two segments for a valid lateral swap."""
-    prev_dy: float | None = None
-    prev_t: float | None = None
-
+) -> list[PlayEvent]:
+    """Scan the shared frames of two segments for valid lateral order swaps."""
+    # Align the two segments on their shared frame grid
+    samples: list[tuple[float, int, int, float, int]] = []  # (t, ia, ib, dy, frame)
     for frame_id in common_frames:
-        i = seg_a.index_of_frame(frame_id)
-        j = seg_b.index_of_frame(frame_id)
-        assert i is not None and j is not None
-        dy = seg_a.ys[i] - seg_b.ys[j]
+        ia = seg_a.index_of_frame(frame_id)
+        ib = seg_b.index_of_frame(frame_id)
+        assert ia is not None and ib is not None
+        samples.append((seg_a.times[ia], ia, ib, seg_a.ys[ia] - seg_b.ys[ib], frame_id))
 
-        if prev_dy is not None and prev_t is not None and prev_dy * dy < 0:
-            # Lateral order swapped between the previous and current sample
-            t_cross = (seg_a.times[i] + prev_t) / 2
+    events: list[PlayEvent] = []
+    k = 1
+    while k < len(samples):
+        (t_prev, _, _, dy_prev, _) = samples[k - 1]
+        (t_cur, ia, ib, dy_cur, frame_id) = samples[k]
+        if dy_prev * dy_cur >= 0:
+            k += 1
+            continue
 
-            speed_a = (seg_a.vxs[i] ** 2 + seg_a.vys[i] ** 2) ** 0.5
-            speed_b = (seg_b.vxs[j] ** 2 + seg_b.vys[j] ** 2) ** 0.5
-            opposite_lateral = seg_a.vys[i] * seg_b.vys[j] < 0
-            pair_dist = _dist(seg_a.xs[i], seg_a.ys[i], seg_b.xs[j], seg_b.ys[j])
+        t_cross = (t_prev + t_cur) / 2
 
-            if (
-                min(speed_a, speed_b) >= _CROSS_MIN_SPEED
-                and opposite_lateral
-                and pair_dist <= _CROSS_MAX_DIST
-            ):
-                goal_x = _crossing_goal(
-                    seg_a, seg_b, i, j, t_cross, frame_id, contexts, frame_positions, team
-                )
-                if goal_x is not None:
-                    t0 = max(t_cross - _CROSS_WINDOW_S, min(seg_a.start_s, seg_b.start_s))
-                    t1 = min(t_cross + _CROSS_WINDOW_S, max(seg_a.end_s, seg_b.end_s))
-                    confidence = min(
-                        0.95,
-                        0.5
-                        + 0.2 * min(1.0, min(speed_a, speed_b) / 3.0)
-                        + 0.25 * (1.0 - pair_dist / _CROSS_MAX_DIST),
-                    )
-                    frames_in = [f for f in common_frames if _frame_time(seg_a, f, t0, t1)]
-                    return PlayEvent(
-                        play_type="kreuzen",
-                        team=team,
-                        start_frame=frames_in[0] if frames_in else frame_id,
-                        end_frame=frames_in[-1] if frames_in else frame_id,
-                        start_time_s=round(t0, 3),
-                        end_time_s=round(t1, 3),
-                        confidence=round(confidence, 3),
-                        track_ids=[seg_a.track_id, seg_b.track_id],
-                        details={
-                            "goal_x": goal_x,
-                            "cross_time_s": round(t_cross, 2),
-                            "pair_distance_m": round(pair_dist, 2),
-                            "tracks": [
-                                {"track_id": seg_a.track_id, "points": _trajectory(seg_a, t0, t1)},
-                                {"track_id": seg_b.track_id, "points": _trajectory(seg_b, t0, t1)},
-                            ],
-                        },
-                    )
+        # Genuine order swap: clearly separated on both sides of the flip.
+        # This is the jitter guard that allows relaxing the speed condition.
+        sep_before = max(
+            (
+                abs(dy)
+                for (t, _, _, dy, _) in samples
+                if t_cross - _SWAP_CONTEXT_S <= t < t_cross and dy * dy_prev > 0
+            ),
+            default=0.0,
+        )
+        sep_after = max(
+            (
+                abs(dy)
+                for (t, _, _, dy, _) in samples
+                if t_cross < t <= t_cross + _SWAP_CONTEXT_S and dy * dy_cur > 0
+            ),
+            default=0.0,
+        )
+        if sep_before < _SWAP_MIN_SEPARATION or sep_after < _SWAP_MIN_SEPARATION:
+            k += 1
+            continue
 
-        prev_dy = dy
-        prev_t = seg_a.times[i]
+        speed_a = _speed(seg_a, ia)
+        speed_b = _speed(seg_b, ib)
+        pair_dist = _dist(seg_a.xs[ia], seg_a.ys[ia], seg_b.xs[ib], seg_b.ys[ib])
+        if max(speed_a, speed_b) < _SWAP_MIN_SPEED or pair_dist > _SWAP_MAX_DIST:
+            k += 1
+            continue
 
-    return None
+        goal_x = _swap_goal(
+            seg_a, seg_b, ia, ib, t_cross, frame_id, contexts, frame_positions, team
+        )
+        if goal_x is None:
+            k += 1
+            continue
+
+        # Event boundaries from the players' movement phases (when the first
+        # involved player started moving / the last one came to rest), capped
+        # around the flip so endless runners don't stretch the window.
+        t0 = min(
+            seg_a.times[_movement_start_idx(seg_a, ia)], seg_b.times[_movement_start_idx(seg_b, ib)]
+        )
+        t1 = max(
+            seg_a.times[_movement_end_idx(seg_a, ia)], seg_b.times[_movement_end_idx(seg_b, ib)]
+        )
+        t0 = max(t0, t_cross - _SWAP_MAX_WINDOW_S)
+        t1 = min(t1, t_cross + _SWAP_MAX_WINDOW_S)
+
+        # Both must actually move — running past a standing teammate flips the
+        # order too, but nobody swapped positions.
+        if min(_displacement(seg_a, t0, t1), _displacement(seg_b, t0, t1)) < _SWAP_MIN_PARTNER_MOVE:
+            k += 1
+            continue
+
+        scissors = (
+            min(speed_a, speed_b) >= _SWAP_SCISSORS_SPEED
+            and seg_a.vys[ia] * seg_b.vys[ib] < 0
+            and pair_dist <= _SWAP_SCISSORS_DIST
+        )
+        confidence = min(
+            0.95,
+            0.45
+            + 0.2 * min(1.0, max(speed_a, speed_b) / 3.0)
+            + 0.15 * min(1.0, min(sep_before, sep_after) / 3.0)
+            + (0.15 if scissors else 0.0),
+        )
+        frames_in = [f for f in common_frames if _frame_time(seg_a, f, t0, t1)]
+        events.append(
+            PlayEvent(
+                play_type="kreuzen",
+                team=team,
+                start_frame=frames_in[0] if frames_in else frame_id,
+                end_frame=frames_in[-1] if frames_in else frame_id,
+                start_time_s=round(t0, 3),
+                end_time_s=round(t1, 3),
+                confidence=round(confidence, 3),
+                track_ids=[seg_a.track_id, seg_b.track_id],
+                details={
+                    "goal_x": goal_x,
+                    "cross_time_s": round(t_cross, 2),
+                    "pair_distance_m": round(pair_dist, 2),
+                    "variante": "kreuzen" if scissors else "positionswechsel",
+                    "tracks": [
+                        {"track_id": seg_a.track_id, "points": _trajectory(seg_a, t0, t1)},
+                        {"track_id": seg_b.track_id, "points": _trajectory(seg_b, t0, t1)},
+                    ],
+                },
+            )
+        )
+
+        # Re-arm: skip flips caused by y-jitter right after this swap
+        while k < len(samples) and samples[k][0] < t_cross + _SWAP_REARM_S:
+            k += 1
+
+    return events
 
 
 def _frame_time(seg: TrackSegment, frame_id: int, t0: float, t1: float) -> bool:
@@ -489,7 +780,7 @@ def _frame_time(seg: TrackSegment, frame_id: int, t0: float, t1: float) -> bool:
     return idx is not None and t0 <= seg.times[idx] <= t1
 
 
-def _crossing_goal(
+def _swap_goal(
     seg_a: TrackSegment,
     seg_b: TrackSegment,
     i: int,
@@ -505,7 +796,7 @@ def _crossing_goal(
 
     Preferred source is the inferred attack context. Without one (sparse data),
     fall back to the nearest goal and require a defensive screen: at least
-    _CROSS_MIN_DEFENDERS opponents closer to that goal than the crossers.
+    _SWAP_MIN_DEFENDERS opponents closer to that goal than the crossers.
     """
     ctx = context_at(contexts, t_cross)
     if ctx is not None:
@@ -519,8 +810,7 @@ def _crossing_goal(
     dist_a = _goal_dist(seg_a.xs[i], seg_a.ys[i], goal_x)
     dist_b = _goal_dist(seg_b.xs[j], seg_b.ys[j], goal_x)
     if not (
-        _CROSS_ZONE_MIN <= dist_a <= _CROSS_ZONE_MAX
-        and _CROSS_ZONE_MIN <= dist_b <= _CROSS_ZONE_MAX
+        _SWAP_ZONE_MIN <= dist_a <= _SWAP_ZONE_MAX and _SWAP_ZONE_MIN <= dist_b <= _SWAP_ZONE_MAX
     ):
         return None
 
@@ -528,7 +818,7 @@ def _crossing_goal(
         opponent = "B" if team == "A" else "A"
         opponents = frame_positions.get(frame_id, {}).get(opponent, [])
         screen = sum(1 for x, y in opponents if _goal_dist(x, y, goal_x) < min(dist_a, dist_b))
-        if screen < _CROSS_MIN_DEFENDERS:
+        if screen < _SWAP_MIN_DEFENDERS:
             return None
 
     return goal_x
@@ -583,12 +873,15 @@ def detect_einlaeufer(
                 + 0.2 * min(1.0, (d_i - d_j) / 6.0)
                 + 0.2 * min(1.0, (_RUNIN_END_DIST - d_j) / 3.0),
             )
-            t0, t1 = seg.times[i], seg.times[hold_end_idx]
+            # Start when the player left his standing position, not when he
+            # happened to clear the backcourt distance threshold.
+            start_idx = _movement_start_idx(seg, i)
+            t0, t1 = seg.times[start_idx], seg.times[hold_end_idx]
             events.append(
                 PlayEvent(
                     play_type="einlaeufer",
                     team=seg.team,
-                    start_frame=seg.frame_ids[i],
+                    start_frame=seg.frame_ids[start_idx],
                     end_frame=seg.frame_ids[hold_end_idx],
                     start_time_s=round(t0, 3),
                     end_time_s=round(t1, 3),
@@ -663,7 +956,160 @@ def _find_runin(seg: TrackSegment, i: int, goal_x: float) -> tuple[int, int] | N
 
 
 # ---------------------------------------------------------------------------
-# Detector 3 — Tempogegenstoß (fast break)
+# Detector 3 — Parallelstoß (parallel thrust)
+# ---------------------------------------------------------------------------
+
+
+def detect_parallelstoss(
+    segments: list[TrackSegment],
+    contexts: list[AttackContext],
+) -> list[PlayEvent]:
+    """
+    Two laterally adjacent backcourt attackers push towards the goal together.
+
+    Pattern: both players start in the backcourt band, keep their lateral
+    order (no swap — that would be Kreuzen), and each gains at least
+    _PUSH_MIN_APPROACH towards the attacked goal within _PUSH_WINDOW_S while
+    actually running. Requires an attack context (attacking team + goal).
+    Three players pushing produce multiple pair events; merge_events collapses
+    them into one event with all involved tracks.
+    """
+    events: list[PlayEvent] = []
+    by_team: dict[str, list[TrackSegment]] = {}
+    for seg in segments:
+        if seg.team in ("A", "B"):
+            by_team.setdefault(seg.team, []).append(seg)
+
+    for team, team_segments in by_team.items():
+        for a_idx in range(len(team_segments)):
+            seg_a = team_segments[a_idx]
+            for seg_b in team_segments[a_idx + 1 :]:
+                if seg_a.track_id == seg_b.track_id:
+                    continue
+                if (
+                    min(seg_a.end_s, seg_b.end_s) - max(seg_a.start_s, seg_b.start_s)
+                    < _PUSH_MIN_OVERLAP_S
+                ):
+                    continue
+
+                common = sorted(set(seg_a.frame_ids) & set(seg_b.frame_ids))
+                if len(common) < _MIN_SEGMENT_POINTS:
+                    continue
+
+                events.extend(_find_pushes(seg_a, seg_b, common, contexts, team))
+
+    return events
+
+
+def _find_pushes(
+    seg_a: TrackSegment,
+    seg_b: TrackSegment,
+    common_frames: list[int],
+    contexts: list[AttackContext],
+    team: str,
+) -> list[PlayEvent]:
+    """Scan the shared frames of two segments for simultaneous goal-ward pushes."""
+    aligned: list[tuple[float, int, int]] = []  # (t, ia, ib)
+    for frame_id in common_frames:
+        ia = seg_a.index_of_frame(frame_id)
+        ib = seg_b.index_of_frame(frame_id)
+        assert ia is not None and ib is not None
+        aligned.append((seg_a.times[ia], ia, ib))
+
+    events: list[PlayEvent] = []
+    k = 0
+    while k < len(aligned):
+        t_k, ia0, ib0 = aligned[k]
+        ctx = context_at(contexts, t_k)
+        if ctx is None or ctx.attacking_team != team:
+            k += 1
+            continue
+
+        d_a0 = _goal_dist(seg_a.xs[ia0], seg_a.ys[ia0], ctx.goal_x)
+        d_b0 = _goal_dist(seg_b.xs[ib0], seg_b.ys[ib0], ctx.goal_x)
+        dy0 = seg_a.ys[ia0] - seg_b.ys[ib0]
+        if not (
+            _PUSH_ZONE_MIN_START <= d_a0 <= _PUSH_ZONE_MAX
+            and _PUSH_ZONE_MIN_START <= d_b0 <= _PUSH_ZONE_MAX
+            and _PUSH_LATERAL_MIN <= abs(dy0) <= _PUSH_LATERAL_MAX
+        ):
+            k += 1
+            continue
+
+        # Scan forward: do both players gain depth within the push window?
+        hit: tuple[int, int, int, float] | None = None  # (m, ja, jb, min_approach)
+        max_speed_a = 0.0
+        max_speed_b = 0.0
+        m = k + 1
+        while m < len(aligned) and aligned[m][0] - t_k <= _PUSH_WINDOW_S:
+            _, ja, jb = aligned[m]
+            dy_m = seg_a.ys[ja] - seg_b.ys[jb]
+            if dy_m * dy0 <= 0:
+                break  # order swap → Kreuzen territory, not a parallel thrust
+            max_speed_a = max(max_speed_a, _speed(seg_a, ja))
+            max_speed_b = max(max_speed_b, _speed(seg_b, jb))
+            approach_a = d_a0 - _goal_dist(seg_a.xs[ja], seg_a.ys[ja], ctx.goal_x)
+            approach_b = d_b0 - _goal_dist(seg_b.xs[jb], seg_b.ys[jb], ctx.goal_x)
+            if (
+                min(approach_a, approach_b) >= _PUSH_MIN_APPROACH
+                and min(max_speed_a, max_speed_b) >= _PUSH_MIN_SPEED
+            ):
+                hit = (m, ja, jb, min(approach_a, approach_b))
+            m += 1
+
+        if hit is None:
+            k += 1
+            continue
+
+        m, ja, jb, approach = hit
+        t0 = min(
+            seg_a.times[_movement_start_idx(seg_a, ja)],
+            seg_b.times[_movement_start_idx(seg_b, jb)],
+        )
+        t0 = max(t0, t_k - _MOVE_LOOKBACK_S)
+        t1 = max(
+            seg_a.times[_movement_end_idx(seg_a, ja)],
+            seg_b.times[_movement_end_idx(seg_b, jb)],
+        )
+        t1 = min(t1, aligned[m][0] + _MOVE_LOOKBACK_S)
+
+        confidence = min(
+            0.95,
+            0.45
+            + 0.2 * min(1.0, approach / 4.0)
+            + 0.15 * min(1.0, min(max_speed_a, max_speed_b) / 3.0),
+        )
+        frames_in = [f for f in common_frames if _frame_time(seg_a, f, t0, t1)]
+        events.append(
+            PlayEvent(
+                play_type="parallelstoss",
+                team=team,
+                start_frame=frames_in[0] if frames_in else common_frames[k],
+                end_frame=frames_in[-1] if frames_in else common_frames[m],
+                start_time_s=round(t0, 3),
+                end_time_s=round(t1, 3),
+                confidence=round(confidence, 3),
+                track_ids=[seg_a.track_id, seg_b.track_id],
+                details={
+                    "goal_x": ctx.goal_x,
+                    "approach_m": round(approach, 2),
+                    "tracks": [
+                        {"track_id": seg_a.track_id, "points": _trajectory(seg_a, t0, t1)},
+                        {"track_id": seg_b.track_id, "points": _trajectory(seg_b, t0, t1)},
+                    ],
+                },
+            )
+        )
+
+        # Re-arm after the push so the same thrust is not re-reported
+        while k < len(aligned) and aligned[k][0] < aligned[m][0] + _PUSH_REARM_S:
+            k += 1
+
+    return events
+
+
+# ---------------------------------------------------------------------------
+# Detector 4 — Tempogegenstoß (fast break)
 # ---------------------------------------------------------------------------
 
 
@@ -882,6 +1328,7 @@ def detect_plays(
     events: list[PlayEvent] = []
     events.extend(detect_kreuzen(segments, contexts, frame_positions))
     events.extend(detect_einlaeufer(segments, contexts))
+    events.extend(detect_parallelstoss(segments, contexts))
     events.extend(detect_tempogegenstoss(rows, contexts))
 
     return merge_events(events)

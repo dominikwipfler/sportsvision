@@ -166,6 +166,118 @@ class TestKreuzen:
         events = [e for e in detect_plays(rows) if e.play_type == "kreuzen"]
         assert events == []
 
+    def test_scissors_variant_is_labelled(self) -> None:
+        events = [e for e in detect_plays(_crossing_scenario()) if e.play_type == "kreuzen"]
+        assert events[0].details["variante"] == "kreuzen"
+
+    def test_sequential_swap_hinterlaufen_is_detected(self) -> None:
+        # The centre back is closed down and drifts towards goal/down-lane while
+        # the left back runs in behind him into the middle — a sequential swap
+        # with no moment where both players sprint in opposite directions.
+        rows = _defence_at_right_goal() + _attack_backline(exclude_y=12.0)
+        rows += _rows_for_player(1, "A", [(3.0, 29.0, 10.0), (6.0, 31.5, 8.0)])  # vacates
+        rows += _rows_for_player(2, "A", [(3.5, 29.5, 13.5), (5.5, 30.5, 6.5)])  # fills
+        events = [e for e in detect_plays(rows) if e.play_type == "kreuzen"]
+        assert len(events) == 1
+        assert set(events[0].track_ids) == {1, 2}
+        assert events[0].details["variante"] == "positionswechsel"
+
+    def test_running_past_a_standing_teammate_is_no_swap(self) -> None:
+        # One player crosses a completely static teammate's lateral position —
+        # the order flips, but nobody swapped positions.
+        rows = _defence_at_right_goal() + _attack_backline(exclude_y=8.0)
+        rows += _static_player(1, "A", 29.0, 10.0, 10.0)
+        rows += _rows_for_player(2, "A", [(3.0, 29.5, 14.0), (5.0, 30.0, 6.0)])
+        events = [e for e in detect_plays(rows) if e.play_type == "kreuzen"]
+        assert events == []
+
+
+# ---------------------------------------------------------------------------
+# Parallelstoß
+# ---------------------------------------------------------------------------
+
+
+class TestParallelstoss:
+    def test_parallel_push_is_detected(self) -> None:
+        rows = _defence_at_right_goal()
+        rows += _static_player(200, "A", 29.0, 3.0, 6.0)
+        rows += _static_player(201, "A", 29.0, 17.0, 6.0)
+        # Two adjacent backcourt players push towards the goal together,
+        # keeping their lateral order, and stop just outside the circle.
+        rows += _rows_for_player(1, "A", [(2.0, 29.0, 8.0), (4.0, 32.5, 8.0), (6.0, 32.5, 8.0)])
+        rows += _rows_for_player(2, "A", [(2.0, 29.0, 12.0), (4.0, 32.5, 12.0), (6.0, 32.5, 12.0)])
+        events = [e for e in detect_plays(rows) if e.play_type == "parallelstoss"]
+        assert len(events) == 1
+        assert events[0].team == "A"
+        assert set(events[0].track_ids) == {1, 2}
+        assert events[0].details["approach_m"] >= 2.0
+
+    def test_single_push_is_not_parallel(self) -> None:
+        rows = _defence_at_right_goal()
+        rows += _static_player(200, "A", 29.0, 3.0, 6.0)
+        rows += _static_player(201, "A", 29.0, 17.0, 6.0)
+        rows += _rows_for_player(1, "A", [(2.0, 29.0, 8.0), (4.0, 32.5, 8.0), (6.0, 32.5, 8.0)])
+        rows += _static_player(2, "A", 29.0, 12.0, 6.0)
+        events = [e for e in detect_plays(rows) if e.play_type == "parallelstoss"]
+        assert events == []
+
+
+class TestSegmentStitching:
+    def test_fragments_across_id_break_are_stitched(self) -> None:
+        # One player's run split into two track ids with a 0.4s detection gap
+        rows = _rows_for_player(1, "A", [(2.0, 29.0, 6.0), (3.2, 30.0, 8.8)])
+        rows += _rows_for_player(11, "A", [(3.6, 30.4, 9.8), (5.0, 31.5, 13.0)])
+        segments = build_segments(rows)
+        assert len(segments) == 1
+        assert segments[0].end_s - segments[0].start_s > 2.5
+
+    def test_distant_fragments_are_not_stitched(self) -> None:
+        rows = _rows_for_player(1, "A", [(2.0, 29.0, 6.0), (3.2, 30.0, 8.8)])
+        rows += _rows_for_player(11, "A", [(3.6, 35.0, 15.0), (5.0, 36.0, 18.0)])
+        segments = build_segments(rows)
+        assert len(segments) == 2
+
+    def test_swap_across_track_break_is_detected(self) -> None:
+        # The filling player's track id changes right before the order flip —
+        # without stitching neither pair sees a sign change.
+        rows = _defence_at_right_goal() + _attack_backline(exclude_y=8.0)
+        rows += _rows_for_player(1, "A", [(2.0, 29.0, 6.0), (5.0, 31.5, 13.0)])
+        rows += _rows_for_player(2, "A", [(2.0, 29.5, 12.5), (3.2, 30.1, 9.7)])
+        rows += _rows_for_player(22, "A", [(3.5, 30.2, 9.0), (5.0, 31.0, 5.5)])
+        events = [e for e in detect_plays(rows) if e.play_type == "kreuzen"]
+        assert len(events) == 1
+
+
+class TestContextPersistence:
+    def test_deep_attack_keeps_context(self) -> None:
+        # Strong separation at first, then the attackers push in between the
+        # defenders (margin collapses) — the context must persist.
+        rows = _defence_at_right_goal(8.0)
+        for i, y in enumerate((3.0, 8.0, 12.0, 17.0)):
+            rows += _rows_for_player(
+                200 + i, "A", [(0.0, 29.0, y), (4.0, 29.0, y), (5.0, 35.8, y), (8.0, 35.8, y)]
+            )
+        contexts = infer_attack_contexts(rows)
+        ctx = context_at(contexts, 6.5)
+        assert ctx is not None
+        assert ctx.attacking_team == "A"
+
+
+class TestContextGapBridging:
+    def test_short_context_hole_is_bridged(self) -> None:
+        # Same positional attack before and after a 2s homography dropout
+        rows = _defence_at_right_goal(4.0) + _attack_backline(4.0)
+        for i in range(6):
+            rows += _rows_for_player(
+                100 + i, "B", [(6.0, 36.5, 4.0 + i * 2.5), (10.0, 36.5, 4.0 + i * 2.5)]
+            )
+        for i, y in enumerate((3.0, 8.0, 12.0, 17.0)):
+            rows += _rows_for_player(200 + i, "A", [(6.0, 29.0, y), (10.0, 29.0, y)])
+        contexts = infer_attack_contexts(rows)
+        ctx = context_at(contexts, 5.0)
+        assert ctx is not None
+        assert ctx.attacking_team == "A"
+
 
 # ---------------------------------------------------------------------------
 # Einläufer

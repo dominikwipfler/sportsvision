@@ -355,6 +355,10 @@ const PLAY_TYPE_META: Record<string, { label: string; description: string }> = {
     label: 'Einläufer',
     description: 'Rückraumspieler läuft an den Kreis ein',
   },
+  parallelstoss: {
+    label: 'Parallelstoß',
+    description: 'Zwei Rückraumspieler stoßen gemeinsam Richtung Tor',
+  },
   tempogegenstoss: {
     label: 'Tempogegenstoß',
     description: 'Schneller Gegenstoß aus der eigenen Hälfte',

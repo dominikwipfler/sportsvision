@@ -29,7 +29,7 @@ router = APIRouter()
 
 class PlayEvent(BaseModel):
     event_id: int
-    play_type: str  # "kreuzen" | "einlaeufer" | "tempogegenstoss"
+    play_type: str  # "kreuzen" | "einlaeufer" | "parallelstoss" | "tempogegenstoss"
     team: str  # attacking team: "A" | "B"
     start_frame: int
     end_frame: int
