@@ -67,3 +67,6 @@ data/
 credentials/**
 credentials.json
 token.json
+
+# base-models
+yolo26*.pt

@@ -8,6 +8,7 @@ dependencies = [
     "lapx[cv]>=0.9.4",
     "numpy>=1.26",
     "opencv-python>=4.9",
+    "pandas>=2.0",
     "pydantic-settings>=2.0",
     "scikit-learn>=1.4",
 ]
@@ -24,6 +25,7 @@ cv = [
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
+    "pyyaml>=6.0",
     "ruff>=0.9",
 ]
 

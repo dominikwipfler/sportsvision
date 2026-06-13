@@ -57,5 +57,16 @@ class IngestionSettings(BaseSettings):
     # timestamps and velocity computations remain correct.
     frame_stride: int = 1
 
+    # Tracking post-processing (Phase 3)
+    # ghost_threshold: tracks seen in fewer frames than this are treated as spurious.
+    ghost_threshold: int = 10
+    # max_reassign_dist: before dropping a ghost detection, try to reassign it to the
+    # nearest stable track if within this pixel distance.
+    max_reassign_dist: float = 150.0
+    # id_switch_max_gap / id_switch_max_dist: criteria for ID-switch detection.
+    # Set id_switch_max_gap = 0 to disable ID-switch merging entirely.
+    id_switch_max_gap: int = 8
+    id_switch_max_dist: float = 100.0
+
 
 settings = IngestionSettings()
