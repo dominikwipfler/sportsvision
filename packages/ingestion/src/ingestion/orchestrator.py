@@ -165,8 +165,7 @@ class IngestionOrchestrator:
             try:
                 for vf in iter_sampled_frames(video_path, warmup_limit):
                     players_raw = self._person_detector.detect(vf.frame)
-                    for det in players_raw:
-                        self._team.collect(vf.frame, det.bbox)
+                    self._team.collect_players(vf.frame, [det.bbox for det in players_raw])
                 self._team.fit()
                 logger.info("Team classifier fitted")
             except NotImplementedError:
@@ -270,13 +269,15 @@ class IngestionOrchestrator:
             with contextlib.suppress(NotImplementedError):
                 ball_raw = self._ball_detector.detect(frame)
 
-        players: list[PlayerState] = []
-        for det in players_raw:
-            team = det.class_name  # fallback: use YOLO class label
-            if self._team is not None and self._team.is_fitted:
-                with contextlib.suppress(NotImplementedError):
-                    team = self._team.classify(frame, det.bbox)
+        # Classify all players of the frame in one call — the full-frame
+        # preprocessing inside the classifier runs once, not once per player.
+        teams: list[str] = [det.class_name for det in players_raw]  # fallback: YOLO class label
+        if self._team is not None and self._team.is_fitted and players_raw:
+            with contextlib.suppress(NotImplementedError):
+                teams = self._team.classify_players(frame, [det.bbox for det in players_raw])
 
+        players: list[PlayerState] = []
+        for det, team in zip(players_raw, teams, strict=True):
             court_pos: tuple[float, float] | None = None
             if self._court is not None:
                 with contextlib.suppress(NotImplementedError):
