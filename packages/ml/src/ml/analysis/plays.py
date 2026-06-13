@@ -172,6 +172,14 @@ _BREAK_CROSS_MARGIN = 2.0  # m — centroid ends clearly inside the opponent hal
 _BREAK_CONTEXT_LOOKAHEAD_S = 4.0  # s — window after the run to find the attack context
 
 # ---------------------------------------------------------------------------
+# Attack sequences (Angriffe) + outcome attribution
+# ---------------------------------------------------------------------------
+
+_SEQ_MIN_DURATION_S = 4.0  # a real positional attack lasts at least this long
+_SEQ_GOAL_GRACE_S = 6.0  # a goal this soon after the attack window counts for it
+_SEQ_EVENT_TOLERANCE_S = 2.0  # events may start slightly before the context opens
+
+# ---------------------------------------------------------------------------
 # Event post-processing
 # ---------------------------------------------------------------------------
 
@@ -230,6 +238,22 @@ class PlayEvent:
     confidence: float  # heuristic 0..1
     track_ids: list[int]
     details: dict[str, Any] = field(default_factory=dict)
+    sequence_id: int | None = None  # attack sequence this event belongs to
+
+
+@dataclass
+class AttackSequence:
+    """One positional attack: a contiguous attack-context span with outcome."""
+
+    sequence_id: int
+    team: str  # attacking team
+    goal_x: float  # attacked goal
+    start_frame: int
+    end_frame: int
+    start_time_s: float
+    end_time_s: float
+    outcome: str  # 'goal' | 'no_goal' | 'unknown' (no scoreboard data)
+    event_count: int
 
 
 # ---------------------------------------------------------------------------
@@ -1304,22 +1328,94 @@ def merge_events(events: list[PlayEvent], merge_gap_s: float = _MERGE_GAP_S) -> 
     return merged
 
 
-def detect_plays(
+def build_attack_sequences(
     rows: list[dict[str, Any]],
-) -> list[PlayEvent]:
+    contexts: list[AttackContext],
+    events: list[PlayEvent],
+    goal_times_s: list[float] | None,
+) -> list[AttackSequence]:
     """
-    Run all play detectors on one match worth of court-mapped player rows.
+    Group attack contexts into attack sequences (Angriffe) and attribute
+    outcomes and events to them.
+
+    Each sufficiently long context span becomes one sequence. A goal whose
+    scoreboard timestamp falls inside the window (plus a grace period for the
+    shot/celebration delay) marks the sequence as successful — deliberately
+    without mapping home/away to team A/B, because during an attack only the
+    attacking team realistically scores. goal_times_s=None means no scoreboard
+    data exists; outcomes are then 'unknown' instead of a misleading 'no_goal'.
+
+    Side effect: sets event.sequence_id on the events that fall into a
+    sequence (the writer persists events and sequences in the same order).
+    """
+    frame_times = sorted({(float(r["timestamp_s"]), int(r["frame_id"])) for r in rows})
+    times_only = [t for t, _ in frame_times]
+
+    def _frame_at(t: float) -> int:
+        i = min(bisect.bisect_left(times_only, t), len(frame_times) - 1)
+        return frame_times[i][1]
+
+    sequences: list[AttackSequence] = []
+    for ctx in contexts:
+        if ctx.end_s - ctx.start_s < _SEQ_MIN_DURATION_S:
+            continue
+
+        sequence_id = len(sequences)
+        event_count = 0
+        for event in events:
+            if (
+                event.team == ctx.attacking_team
+                and event.end_time_s >= ctx.start_s - _SEQ_EVENT_TOLERANCE_S
+                and event.start_time_s <= ctx.end_s
+                and event.sequence_id is None
+            ):
+                event.sequence_id = sequence_id
+                event_count += 1
+
+        if goal_times_s is None:
+            outcome = "unknown"
+        elif any(ctx.start_s <= g <= ctx.end_s + _SEQ_GOAL_GRACE_S for g in goal_times_s):
+            outcome = "goal"
+        else:
+            outcome = "no_goal"
+
+        sequences.append(
+            AttackSequence(
+                sequence_id=sequence_id,
+                team=ctx.attacking_team,
+                goal_x=ctx.goal_x,
+                start_frame=_frame_at(ctx.start_s),
+                end_frame=_frame_at(ctx.end_s),
+                start_time_s=round(ctx.start_s, 3),
+                end_time_s=round(ctx.end_s, 3),
+                outcome=outcome,
+                event_count=event_count,
+            )
+        )
+
+    return sequences
+
+
+def analyze_match(
+    rows: list[dict[str, Any]],
+    goal_times_s: list[float] | None = None,
+) -> tuple[list[PlayEvent], list[AttackSequence]]:
+    """
+    Run all play detectors and attack-sequence grouping on one match.
 
     Args:
-        rows: per-player per-frame dicts with keys
-              frame_id, timestamp_s, track_id, team, x, y
-              (court-mapped positions only — filter court_x IS NOT NULL in SQL)
+        rows:         per-player per-frame dicts with keys
+                      frame_id, timestamp_s, track_id, team, x, y
+                      (court-mapped positions only — filter court_x in SQL)
+        goal_times_s: scoreboard goal timestamps for outcome attribution,
+                      or None when no scoreboard data exists
 
     Returns:
-        Merged, time-ordered PlayEvent list (event_id is assigned by the writer).
+        (events, sequences) — events merged and time-ordered with
+        sequence_id set; the writer assigns event_id by list position.
     """
     if not rows:
-        return []
+        return [], []
 
     segments = build_segments(rows)
     contexts = infer_attack_contexts(rows)
@@ -1331,4 +1427,20 @@ def detect_plays(
     events.extend(detect_parallelstoss(segments, contexts))
     events.extend(detect_tempogegenstoss(rows, contexts))
 
-    return merge_events(events)
+    # Role-based detectors (Rollenmodell) — second evidence source for swaps
+    # and run-ins; merge_events deduplicates overlap with the geometric finds.
+    # Imported lazily: roles.py imports this module for the shared types.
+    from ml.analysis import roles as role_detector
+
+    events.extend(role_detector.detect_role_events(segments, contexts))
+
+    merged = merge_events(events)
+    sequences = build_attack_sequences(rows, contexts, merged, goal_times_s)
+    return merged, sequences
+
+
+def detect_plays(
+    rows: list[dict[str, Any]],
+) -> list[PlayEvent]:
+    """Backwards-compatible wrapper: events only (see analyze_match)."""
+    return analyze_match(rows)[0]

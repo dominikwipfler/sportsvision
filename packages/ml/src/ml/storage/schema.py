@@ -118,6 +118,40 @@ CREATE TABLE IF NOT EXISTS play_events (
 
 CREATE INDEX IF NOT EXISTS idx_play_events_match
     ON play_events (match_id, play_type, team);
+
+-- Attack sequences (Angriffe): one row per positional attack, derived from
+-- the attack contexts in analysis/plays.py. outcome links the attack to the
+-- scoreboard goal events ('unknown' when no scoreboard data exists).
+-- play_events.sequence_id references attack_sequences.sequence_id.
+CREATE TABLE IF NOT EXISTS attack_sequences (
+    match_id      TEXT    NOT NULL,
+    sequence_id   INTEGER NOT NULL,
+    team          TEXT    NOT NULL,   -- attacking team 'A' | 'B'
+    goal_x        DOUBLE  NOT NULL,   -- attacked goal: 0 or 40
+    start_frame   INTEGER NOT NULL,
+    end_frame     INTEGER NOT NULL,
+    start_time_s  DOUBLE  NOT NULL,
+    end_time_s    DOUBLE  NOT NULL,
+    outcome       TEXT    NOT NULL,   -- 'goal' | 'no_goal' | 'unknown'
+    event_count   INTEGER NOT NULL,
+    PRIMARY KEY (match_id, sequence_id)
+);
+
+-- Coach verdicts on detected play events (label loop). Written by the
+-- backend (frontend ✓/✗ buttons); training data for a future ML filter.
+-- Cleared together with play_events on re-scoring: event_ids change.
+CREATE TABLE IF NOT EXISTS play_event_labels (
+    match_id    TEXT    NOT NULL,
+    event_id    INTEGER NOT NULL,
+    verdict     TEXT    NOT NULL,    -- 'correct' | 'wrong'
+    labeled_at  TIMESTAMP DEFAULT current_timestamp,
+    PRIMARY KEY (match_id, event_id)
+);
+"""
+
+# Idempotent migrations for columns added after the initial table creation
+_ML_MIGRATIONS_SQL = """
+ALTER TABLE play_events ADD COLUMN IF NOT EXISTS sequence_id INTEGER;
 """
 
 
@@ -133,4 +167,5 @@ def connect(db_path: Path) -> duckdb.DuckDBPyConnection:
         )
     conn = duckdb.connect(str(db_path))
     conn.execute(_ML_SCHEMA_SQL)
+    conn.execute(_ML_MIGRATIONS_SQL)
     return conn

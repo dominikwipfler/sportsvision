@@ -194,7 +194,7 @@ export interface PlayEventDetails {
 
 export interface PlayEvent {
   event_id: number;
-  play_type: string;         // 'kreuzen' | 'einlaeufer' | 'tempogegenstoss'
+  play_type: string;         // 'kreuzen' | 'einlaeufer' | 'parallelstoss' | 'tempogegenstoss'
   team: string;              // attacking team 'A' | 'B'
   start_frame: number;
   end_frame: number;
@@ -203,6 +203,9 @@ export interface PlayEvent {
   confidence: number;
   track_ids: number[];
   details: PlayEventDetails | null;
+  sequence_id?: number | null;                       // attack the event belongs to
+  outcome?: 'goal' | 'no_goal' | 'unknown' | null;   // attack outcome
+  label?: 'correct' | 'wrong' | null;                // coach verdict (label loop)
 }
 
 export interface PlaySummary {
@@ -210,6 +213,26 @@ export interface PlaySummary {
   team: string;
   count: number;
   avg_confidence: number;
+  attacks_rated?: number;        // attacks containing this play with known outcome
+  attacks_goal?: number;
+  success_rate?: number | null;  // attacks_goal / attacks_rated
+}
+
+export async function labelPlayEvent(
+  matchId: string,
+  eventId: number,
+  verdict: 'correct' | 'wrong' | null,
+): Promise<boolean> {
+  try {
+    const res = await fetch(`${BASE}/api/v1/matches/${matchId}/plays/${eventId}/label`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ verdict }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function fetchPlaySummary(matchId: string): Promise<PlaySummary[]> {

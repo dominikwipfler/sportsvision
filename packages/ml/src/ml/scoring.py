@@ -515,12 +515,13 @@ def _detect_possession(
 
 def detect_play_events(conn: duckdb.DuckDBPyConnection, match_id: str, fps: float) -> None:
     """
-    Run the rule-based play detectors and write play_events rows.
+    Run the play detectors and write play_events + attack_sequences rows.
 
     Reads court-mapped player positions (the homography output). Timestamps
     come from the frames table; frame_id / fps is the fallback for frames
-    missing there. Public because wels-plays (cli_plays.py) reuses it for
-    standalone runs.
+    missing there. Goal timestamps from the scoreboard OCR drive the attack
+    outcome attribution (Erfolgsquote); without scoreboard data outcomes are
+    'unknown'. Public because wels-plays (cli_plays.py) reuses it.
     """
     rows = conn.execute(
         """
@@ -548,17 +549,36 @@ def detect_play_events(conn: duckdb.DuckDBPyConnection, match_id: str, fps: floa
         for r in rows
     ]
 
-    events = play_detector.detect_plays(row_dicts)
+    # Goal timestamps for outcome attribution — only meaningful when the
+    # scoreboard OCR produced readings at all for this match.
+    has_scoreboard = (
+        conn.execute(
+            "SELECT COUNT(*) FROM scoreboard_readings WHERE match_id = ?", [match_id]
+        ).fetchone()[0]
+        > 0
+    )
+    goal_times_s: list[float] | None = None
+    if has_scoreboard:
+        goal_times_s = [
+            float(r[0])
+            for r in conn.execute(
+                "SELECT timestamp_sec FROM goal_events WHERE match_id = ?", [match_id]
+            ).fetchall()
+        ]
 
-    # Idempotent for standalone wels-plays runs (MatchScorer already cleared)
-    conn.execute("DELETE FROM play_events WHERE match_id = ?", [match_id])
+    events, sequences = play_detector.analyze_match(row_dicts, goal_times_s)
+
+    # Idempotent for standalone wels-plays runs (MatchScorer already cleared).
+    # Labels reference event_ids, which change on re-scoring — clear them too.
+    for table in ("play_events", "attack_sequences", "play_event_labels"):
+        conn.execute(f"DELETE FROM {table} WHERE match_id = ?", [match_id])
     if events:
         conn.executemany(
             """
             INSERT INTO play_events
                 (match_id, event_id, play_type, team, start_frame, end_frame,
-                 start_time_s, end_time_s, confidence, track_ids, details)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                 start_time_s, end_time_s, confidence, track_ids, details, sequence_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             [
                 (
@@ -573,8 +593,33 @@ def detect_play_events(conn: duckdb.DuckDBPyConnection, match_id: str, fps: floa
                     e.confidence,
                     json.dumps(e.track_ids),
                     json.dumps(e.details),
+                    e.sequence_id,
                 )
                 for event_id, e in enumerate(events)
+            ],
+        )
+    if sequences:
+        conn.executemany(
+            """
+            INSERT INTO attack_sequences
+                (match_id, sequence_id, team, goal_x, start_frame, end_frame,
+                 start_time_s, end_time_s, outcome, event_count)
+            VALUES (?,?,?,?,?,?,?,?,?,?)
+            """,
+            [
+                (
+                    match_id,
+                    s.sequence_id,
+                    s.team,
+                    s.goal_x,
+                    s.start_frame,
+                    s.end_frame,
+                    s.start_time_s,
+                    s.end_time_s,
+                    s.outcome,
+                    s.event_count,
+                )
+                for s in sequences
             ],
         )
     conn.commit()
@@ -582,7 +627,12 @@ def detect_play_events(conn: duckdb.DuckDBPyConnection, match_id: str, fps: floa
     by_type: dict[str, int] = {}
     for e in events:
         by_type[e.play_type] = by_type.get(e.play_type, 0) + 1
-    logger.info("  %d play events written (%s)", len(events), by_type or "none")
+    logger.info(
+        "  %d play events, %d attack sequences written (%s)",
+        len(events),
+        len(sequences),
+        by_type or "none",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -599,6 +649,8 @@ def _clear_match(conn: duckdb.DuckDBPyConnection, match_id: str) -> None:
         "formation_scenes",
         "possession_phases",
         "play_events",
+        "attack_sequences",
+        "play_event_labels",
     ):
         conn.execute(f"DELETE FROM {table} WHERE match_id = ?", [match_id])
     conn.commit()
