@@ -4,7 +4,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
 import { motion } from 'motion/react';
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchPlaySummary, fetchPlays, PlaySummary, PlayEvent, PlayEventDetails } from './api';
+import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchPlaySummary, fetchPlays, labelPlayEvent, PlaySummary, PlayEvent, PlayEventDetails } from './api';
 import { ScoreboardCard } from './ScoreboardCard';
 
 const COURT_X = 40;
@@ -442,14 +442,28 @@ function PlayScenesView({
   const [events, setEvents] = useState<PlayEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeEventId, setActiveEventId] = useState<number | null>(null);
+  // Coach verdicts (label loop). Kept locally so a click is reflected instantly;
+  // persisted via labelPlayEvent. Initialised from whatever the backend stored.
+  const [labels, setLabels] = useState<Record<number, 'correct' | 'wrong' | null>>({});
 
   useEffect(() => {
     setLoading(true);
     setActiveEventId(null);
     fetchPlays(matchId, playType)
-      .then(data => { setEvents(data); setLoading(false); })
+      .then(data => {
+        setEvents(data);
+        setLabels(Object.fromEntries(data.map(e => [e.event_id, e.label ?? null])));
+        setLoading(false);
+      })
       .catch(() => setLoading(false));
   }, [matchId, playType]);
+
+  const setVerdict = (eventId: number, verdict: 'correct' | 'wrong') => {
+    // Toggle off when the same verdict is clicked again
+    const next = labels[eventId] === verdict ? null : verdict;
+    setLabels(prev => ({ ...prev, [eventId]: next }));
+    labelPlayEvent(matchId, eventId, next).catch(() => {});
+  };
 
   const meta = PLAY_TYPE_META[playType] ?? { label: playType, description: '' };
 
@@ -503,6 +517,15 @@ function PlayScenesView({
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    {event.outcome === 'goal' && (
+                      <Badge className="bg-green-600 text-xs">⚽ Tor</Badge>
+                    )}
+                    {labels[event.event_id] === 'correct' && (
+                      <Badge className="bg-green-600 text-xs">✓ bestätigt</Badge>
+                    )}
+                    {labels[event.event_id] === 'wrong' && (
+                      <Badge className="bg-gray-500 text-xs">✗ falsch</Badge>
+                    )}
                     <Badge className={event.team === 'A' ? 'bg-red-600 text-xs' : 'bg-blue-600 text-xs'}>{teamName}</Badge>
                     <Badge className="bg-orange-600 text-xs">Konfidenz {(event.confidence * 100).toFixed(0)}%</Badge>
                     {isActive
@@ -515,6 +538,30 @@ function PlayScenesView({
                   <>
                     <PlayEventField details={event.details} />
                     <ScenePlayer matchId={matchId} scene={event} />
+                    {/* Label loop: coach confirms or rejects the detection */}
+                    <div className="flex items-center gap-3 p-4 bg-orange-50/50 border-t border-orange-100">
+                      <span className="text-sm text-gray-600">Korrekt erkannt?</span>
+                      <button
+                        onClick={() => setVerdict(event.event_id, 'correct')}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border-2 transition-colors ${
+                          labels[event.event_id] === 'correct'
+                            ? 'bg-green-600 text-white border-green-600'
+                            : 'bg-white text-green-700 border-green-300 hover:border-green-500'
+                        }`}
+                      >
+                        <Check className="w-4 h-4" /> Richtig
+                      </button>
+                      <button
+                        onClick={() => setVerdict(event.event_id, 'wrong')}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border-2 transition-colors ${
+                          labels[event.event_id] === 'wrong'
+                            ? 'bg-gray-500 text-white border-gray-500'
+                            : 'bg-white text-gray-700 border-gray-300 hover:border-gray-500'
+                        }`}
+                      >
+                        <X className="w-4 h-4" /> Falsch
+                      </button>
+                    </div>
                   </>
                 )}
               </div>
@@ -1597,6 +1644,11 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                             const total = rows.reduce((sum, r) => sum + r.count, 0);
                             const countA = rows.find(r => r.team === 'A')?.count ?? 0;
                             const countB = rows.find(r => r.team === 'B')?.count ?? 0;
+                            // Attack success rate aggregated over both teams for this play type.
+                            // Only meaningful when scoreboard data attributed outcomes to attacks.
+                            const rated = rows.reduce((sum, r) => sum + (r.attacks_rated ?? 0), 0);
+                            const goals = rows.reduce((sum, r) => sum + (r.attacks_goal ?? 0), 0);
+                            const successRate = rated > 0 ? Math.round((goals / rated) * 100) : null;
                             return (
                               <motion.div
                                 key={type}
@@ -1610,9 +1662,14 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                                   <div className="flex-1">
                                     <h4 className="text-xl font-bold text-orange-700 mb-1">{meta.label}</h4>
                                     <p className="text-sm text-gray-500 mb-2">{meta.description}</p>
-                                    <div className="flex gap-3">
+                                    <div className="flex gap-3 flex-wrap">
                                       <Badge className="bg-red-600">{displayTeamAName}: {countA}x</Badge>
                                       <Badge className="bg-blue-600">{displayTeamBName}: {countB}x</Badge>
+                                      {successRate !== null && (
+                                        <Badge className="bg-green-600">
+                                          {successRate}% erfolgreich ({goals}/{rated} Angriffe → Tor)
+                                        </Badge>
+                                      )}
                                     </div>
                                   </div>
                                   <div className="text-right flex items-center gap-4">
