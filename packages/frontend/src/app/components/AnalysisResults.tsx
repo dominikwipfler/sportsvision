@@ -440,7 +440,9 @@ function FormationScenesView({
 
 function OutputVideoTab({ matchId }: { matchId?: string }) {
   const [videoPath, setVideoPath] = useState<string | null>(null);
-  const [status, setStatus] = useState<'loading' | 'processing' | 'ready' | 'error'>('loading');
+  const [status, setStatus] = useState<
+    'loading' | 'processing' | 'ready' | 'unavailable' | 'error'
+  >('loading');
 
   useEffect(() => {
     if (!matchId) {
@@ -461,9 +463,13 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
         if (result.status === 'ready') {
           setVideoPath(`${BACKEND_URL}/api/v1/videos/${matchId}/output/video`);
           setStatus('ready');
-        } else {
+        } else if (result.status === 'processing') {
           setStatus('processing');
           timeoutId = setTimeout(checkVideo, 5000);
+        } else {
+          // Terminal without a video file: annotation was skipped at upload
+          // (status "done" + video_path null) or the pipeline failed.
+          setStatus('unavailable');
         }
       } catch {
         if (!cancelled) setStatus('error');
@@ -489,6 +495,21 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
           </p>
           <p className="text-sm text-gray-500 mt-2">
             Das Video wird nach der Pipeline-Verarbeitung verfügbar sein.
+          </p>
+        </div>
+      </Card>
+    );
+  }
+
+  if (status === 'unavailable') {
+    return (
+      <Card className="p-8 shadow-xl border-2 border-gray-200">
+        <div className="flex flex-col items-center justify-center py-12">
+          <Video className="w-12 h-12 text-gray-400 mb-4" />
+          <p className="text-lg text-gray-600">Kein annotiertes Video</p>
+          <p className="text-sm text-gray-500 mt-2">
+            Für dieses Match wurde kein annotiertes Video erzeugt. Aktivieren Sie die Option
+            beim Upload, um eines zu generieren.
           </p>
         </div>
       </Card>

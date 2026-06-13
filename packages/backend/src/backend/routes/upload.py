@@ -7,7 +7,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 
 from backend.status import write_status
@@ -43,15 +43,15 @@ def _run_subprocess(cmd: list[str], cwd: str, label: str) -> bool:
     return proc.wait() == 0
 
 
-def run_ingestion_pipeline(match_id: str, video_path: str) -> None:
+def run_ingestion_pipeline(match_id: str, video_path: str, annotate_video: bool = False) -> None:
     """Run wels-ingest then wels-score in a background thread.
 
     The status is set to 'done' only after both steps succeed so the frontend
     shows a match as ready only when formation data is already available.
-    """
-    DATA_OUTPUT_VIDEOS.mkdir(parents=True, exist_ok=True)
-    output_video = DATA_OUTPUT_VIDEOS / f"{match_id}_annotated.mp4"
 
+    The annotated debug video is skipped unless annotate_video is True — the
+    per-frame drawing + H.264 encode is the most CPU-expensive part of ingestion.
+    """
     uv_exe = shutil.which("uv") or "uv"
 
     # ── Step 1: ingestion ────────────────────────────────────────────────────
@@ -63,13 +63,15 @@ def run_ingestion_pipeline(match_id: str, video_path: str) -> None:
         "wels-ingest",
         video_path,
         match_id,
-        "--output-video",
-        str(output_video),
         # Inference resolution — bigger = more accurate on distant players, slower.
         # Tunable via WELS_DETECTION_IMGSZ (640 fast / 960 balanced / 1280 high quality).
         "--imgsz",
         os.environ.get("WELS_DETECTION_IMGSZ", "640"),
     ]
+    if annotate_video:
+        DATA_OUTPUT_VIDEOS.mkdir(parents=True, exist_ok=True)
+        output_video = DATA_OUTPUT_VIDEOS / f"{match_id}_annotated.mp4"
+        ingest_cmd += ["--output-video", str(output_video)]
     if sys.platform in ("darwin", "win32"):
         ingest_cmd += ["--device", "cpu"]
 
@@ -98,13 +100,15 @@ def run_ingestion_pipeline(match_id: str, video_path: str) -> None:
     write_status(match_id, "done")
 
 
-# Module-level singleton for FastAPI File default
+# Module-level singletons for FastAPI parameter defaults
 _file_default = File()
+_annotate_video_default = Form(False)
 
 
 @router.post("/videos/upload")
 async def upload_video(
     file: UploadFile = _file_default,
+    annotate_video: bool = _annotate_video_default,
 ) -> JSONResponse:
     """Upload a video file to the input videos directory and start processing."""
     # Ensure directory exists
@@ -134,7 +138,9 @@ async def upload_video(
     write_status(match_id, "processing")
 
     # Start ingestion pipeline in a background thread
-    thread = threading.Thread(target=run_ingestion_pipeline, args=(match_id, str(file_path)))
+    thread = threading.Thread(
+        target=run_ingestion_pipeline, args=(match_id, str(file_path), annotate_video)
+    )
     thread.start()
 
     return JSONResponse(
