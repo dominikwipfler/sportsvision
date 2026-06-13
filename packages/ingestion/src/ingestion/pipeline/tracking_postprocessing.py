@@ -7,8 +7,8 @@ with pandas, and write corrections back via SQL.
 
 Phase order matters:
   3a. filter_ghosts        — remove/reassign spurious short-lived tracks first
-  3b. interpolate_tracks   — fill gaps in the cleaned tracks
-  3c. merge_id_switches    — unify tracks that are the same player under two IDs
+  3b. merge_id_switches    — unify tracks that are the same player under two IDs
+  3c. interpolate_tracks   — fill gaps AFTER merges so no new gaps are left open
   4.  _compute_velocities  — needs complete, gap-free position data
 """
 
@@ -80,12 +80,18 @@ def filter_ghosts(
     stable_df = df[df["track_id"].isin(stable_ids)].copy()
     ghost_df = df[df["track_id"].isin(ghost_ids)].copy()
 
-    stable_by_frame = {f: g for f, g in stable_df.groupby("frame_id")}
-    # Track which (frame_id, track_id) slots are already occupied so we never
-    # create a primary-key conflict when reassigning multiple ghosts.
-    already_taken: set[tuple[int, int]] = {
-        (int(r["frame_id"]), int(r["track_id"])) for _, r in stable_df.iterrows()
+    # Mean position per stable track — used as reference when the stable track
+    # isn't visible in the ghost's frame (the only case where reassignment is safe).
+    stable_mean_pos: pd.DataFrame = stable_df.groupby("track_id")[["cx", "cy"]].mean()
+
+    # Stable track IDs present at each frame (reassigning there would cause a PK conflict).
+    stable_ids_by_frame: dict[int, set[int]] = {
+        int(frame): set(grp["track_id"].astype(int)) for frame, grp in stable_df.groupby("frame_id")
     }
+
+    # Only tracks newly-reassigned assignments; does NOT pre-fill with existing stable slots
+    # so that slots absent from the DB can still receive a ghost's detection.
+    already_taken: set[tuple[int, int]] = set()
 
     reassign_map: list[tuple[int, int, int]] = []  # (frame_id, ghost_id, stable_id)
     drop_keys: list[tuple[int, int]] = []  # (frame_id, ghost_id) to DELETE
@@ -94,23 +100,27 @@ def filter_ghosts(
         frame = int(ghost_row["frame_id"])
         ghost_id = int(ghost_row["track_id"])
 
-        if frame not in stable_by_frame:
+        # Candidate stable tracks must NOT already have a detection at this frame —
+        # reassigning there would create a primary-key conflict.
+        occupied = stable_ids_by_frame.get(frame, set())
+        available = stable_mean_pos[~stable_mean_pos.index.isin(occupied)]
+
+        if available.empty:
             drop_keys.append((frame, ghost_id))
             continue
 
-        stable_in_frame = stable_by_frame[frame]
         dists = np.sqrt(
-            (stable_in_frame["cx"] - ghost_row["cx"]) ** 2
-            + (stable_in_frame["cy"] - ghost_row["cy"]) ** 2
+            (available["cx"] - ghost_row["cx"]) ** 2 + (available["cy"] - ghost_row["cy"]) ** 2
         )
         min_idx = dists.idxmin()
         min_dist = float(dists[min_idx])
 
         if min_dist <= max_reassign_dist:
-            nearest_id = int(stable_in_frame.loc[min_idx, "track_id"])
-            if (frame, nearest_id) not in already_taken:
+            nearest_id = int(min_idx)
+            key = (frame, nearest_id)
+            if key not in already_taken:
                 reassign_map.append((frame, ghost_id, nearest_id))
-                already_taken.add((frame, nearest_id))
+                already_taken.add(key)
                 continue
 
         drop_keys.append((frame, ghost_id))

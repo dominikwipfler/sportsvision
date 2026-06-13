@@ -245,12 +245,8 @@ class IngestionOrchestrator:
         )
         logger.info("  %d reassigned, %d dropped", n_reassigned, n_dropped)
 
-        logger.info("Phase 3b: track interpolation")
-        n_interpolated = _postproc.interpolate_tracks(conn, match_id)
-        logger.info("  %d rows inserted", n_interpolated)
-
         if settings.id_switch_max_gap > 0:
-            logger.info("Phase 3c: ID switch detection and merging")
+            logger.info("Phase 3b: ID switch detection and merging")
             switches = _postproc.detect_id_switches(
                 conn,
                 match_id,
@@ -262,6 +258,10 @@ class IngestionOrchestrator:
                 logger.info("  %d ID switch(es) merged", n_merged)
             else:
                 logger.info("  no ID switches detected")
+
+        logger.info("Phase 3c: track interpolation")
+        n_interpolated = _postproc.interpolate_tracks(conn, match_id)
+        logger.info("  %d rows inserted", n_interpolated)
 
         logger.info("Phase 4: post-processing (velocities + ball carrier)")
         _compute_velocities(conn, match_id, meta.fps)

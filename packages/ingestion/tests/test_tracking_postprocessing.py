@@ -112,46 +112,36 @@ def test_filter_ghosts_removes_short_track():
     assert 99 not in track_ids
 
 
-def test_filter_ghosts_reassigns_nearby_ghost():
+def test_filter_ghosts_reassigns_to_absent_stable_track():
     conn = make_conn()
-    # Stable track 1: frames 0-14 at cx=100
+    # Stable track 1 at frames 0-14, mean cx=100
     for f in range(15):
         insert_player(conn, f, track_id=1, cx=100)
-    # Ghost track 99: 2 frames at cx=120 (within 50 px of track 1)
-    # Only frames 5 and 6 - NOT frames 0-14 (which already have track 1)
-    # Use frames 20,21 to avoid PK conflict with track 1
-    for f in range(15, 17):
-        insert_player(conn, f, track_id=1, cx=100)
+    # Ghost at frames 20,21 (cx=115) — track 1 is NOT present there.
+    # Mean distance from track 1: ~15 px < max_reassign_dist=50 → reassigned.
     for f in [20, 21]:
         insert_player(conn, f, track_id=99, cx=115)
 
-    # Rebuild: ghost at frames where track 1 is NOT present
-    conn2 = make_conn()
-    for f in range(15):
-        insert_player(conn2, f, track_id=1, cx=100)
-    # Ghost at frames 20,21 where track 1 is NOT present → gets reassigned
-    for f in [20, 21]:
-        insert_player(conn2, f, track_id=99, cx=115)
+    n_reassigned, n_dropped = filter_ghosts(conn, MATCH, ghost_threshold=10, max_reassign_dist=50)
 
-    n_reassigned, n_dropped = filter_ghosts(conn2, MATCH, ghost_threshold=10, max_reassign_dist=50)
-
-    # No stable tracks in frames 20,21 → nothing to reassign to → dropped
-    assert n_dropped == 2
-    assert n_reassigned == 0
+    assert n_reassigned == 2
+    assert n_dropped == 0
+    # Both detections should now carry track_id=1
+    track_ids = {r[1] for r in all_players(conn)}
+    assert 99 not in track_ids
+    assert 1 in track_ids
 
 
-def test_filter_ghosts_reassigns_when_stable_present_in_frame():
+def test_filter_ghosts_drops_when_stable_present_in_same_frame():
     conn = make_conn()
     # Stable track 1 at frames 0-14 including frame 5
     for f in range(15):
         insert_player(conn, f, track_id=1, cx=100)
-    # Ghost track 99 at frame 5 only (1 detection), close to track 1
+    # Ghost at frame 5 — track 1 IS present there → PK conflict → dropped
     insert_player(conn, 5, track_id=99, cx=115)
 
-    n_reassigned, n_dropped = filter_ghosts(conn, MATCH, ghost_threshold=10, max_reassign_dist=50)
+    n_reassigned, n_dropped = filter_ghosts(conn, MATCH, ghost_threshold=10, max_reassign_dist=200)
 
-    # Ghost row at frame 5 — track 1 already present there, so reassignment
-    # would create PK conflict → ghost is dropped instead
     assert n_dropped == 1
     assert n_reassigned == 0
 
