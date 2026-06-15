@@ -5,7 +5,7 @@ Run this after wels-ingest and (optionally) wels-train:
 
     wels-score <match_id>
 
-Three outputs are written to DuckDB:
+Four outputs are written to DuckDB:
 
   action_predictions  — per-frame action probabilities for the ball carrier
                         (requires a trained checkpoint; skipped if none exists)
@@ -15,6 +15,10 @@ Three outputs are written to DuckDB:
 
   possession_phases   — smoothed possession phases with start/end timestamps
                         (derived from has_ball column, no checkpoint needed)
+
+  team_phases         — offense/defense phases from team centroid positions
+                        (homography-based, independent of ball detection,
+                        no checkpoint needed)
 
 The backend reads from these tables. No on-the-fly inference at request time.
 """
@@ -28,6 +32,7 @@ import duckdb
 
 from ml.analysis import formation as formation_classifier
 from ml.analysis.possession import PossessionPhase, detect_phases
+from ml.analysis.team_phases import detect_team_phases
 from ml.config import MLSettings
 from ml.storage.schema import connect
 
@@ -104,19 +109,22 @@ class MatchScorer:
         logger.info("Scoring match: %s", match_id)
 
         if self._predictor is not None:
-            logger.info("Step 1/3: action predictions")
+            logger.info("Step 1/4: action predictions")
             _score_actions(conn, match_id, self._predictor, self._settings)
         else:
-            logger.info("Step 1/3: action predictions — skipped (no checkpoint)")
+            logger.info("Step 1/4: action predictions — skipped (no checkpoint)")
 
-        logger.info("Step 2/3: formation classification")
+        logger.info("Step 2/4: formation classification")
         _classify_formations(conn, match_id, self._formation_clf)
 
-        logger.info("Step 2b/3: formation scene aggregation")
+        logger.info("Step 2b/4: formation scene aggregation")
         _aggregate_formation_scenes(conn, match_id, fps)
 
-        logger.info("Step 3/3: possession phases")
+        logger.info("Step 3/4: possession phases")
         _detect_possession(conn, match_id, fps, self._settings)
+
+        logger.info("Step 4/4: team phases")
+        _detect_team_phases(conn, match_id, fps)
 
         conn.commit()
         conn.close()
@@ -500,6 +508,71 @@ def _detect_possession(
 
 
 # ---------------------------------------------------------------------------
+# Step 4 — Team phases (offense/defense)
+# ---------------------------------------------------------------------------
+
+
+def _detect_team_phases(
+    conn: duckdb.DuckDBPyConnection,
+    match_id: str,
+    fps: float,
+) -> None:
+    """Write team_phases: offense/defense phases from team centroid positions."""
+    frame_rows = conn.execute(
+        "SELECT frame_id, timestamp_s FROM frames WHERE match_id = ? ORDER BY frame_id",
+        [match_id],
+    ).fetchall()
+    frame_dicts = [{"frame_id": r[0], "timestamp_s": r[1]} for r in frame_rows]
+
+    # Centroids need a few players to be meaningful — a lone tracked player
+    # (e.g. only the goalkeeper detected) would put the centroid anywhere.
+    team_avg_x: dict[tuple[int, str], float] = {}
+    avg_rows = conn.execute(
+        """
+        SELECT frame_id, team, AVG(court_x) AS avg_x
+        FROM players
+        WHERE match_id = ? AND team IN ('A', 'B')
+          AND court_x IS NOT NULL AND on_court = TRUE
+        GROUP BY frame_id, team
+        HAVING COUNT(*) >= 3
+        """,
+        [match_id],
+    ).fetchall()
+    for fid, t, avg_x in avg_rows:
+        if avg_x is not None:
+            team_avg_x[(int(fid), str(t))] = float(avg_x)
+
+    team_phases = detect_team_phases(frame_dicts, team_avg_x, fps=fps)
+
+    if team_phases:
+        conn.executemany(
+            """
+            INSERT INTO team_phases
+                (match_id, phase_id, offense_team, defense_team, phase_type,
+                 start_frame, end_frame, start_time_s, end_time_s)
+            VALUES (?,?,?,?,?,?,?,?,?)
+            """,
+            [
+                (
+                    match_id,
+                    p.phase_id,
+                    p.offense_team,
+                    p.defense_team,
+                    p.phase_type,
+                    p.start_frame,
+                    p.end_frame,
+                    p.start_time_s,
+                    p.end_time_s,
+                )
+                for p in team_phases
+            ],
+        )
+        conn.commit()
+
+    logger.info("  %d team phases written", len(team_phases))
+
+
+# ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
@@ -512,6 +585,7 @@ def _clear_match(conn: duckdb.DuckDBPyConnection, match_id: str) -> None:
         "formation_embeddings",
         "formation_scenes",
         "possession_phases",
+        "team_phases",
     ):
         conn.execute(f"DELETE FROM {table} WHERE match_id = ?", [match_id])
     conn.commit()

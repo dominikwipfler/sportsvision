@@ -95,6 +95,26 @@ CREATE TABLE IF NOT EXISTS formation_scenes (
 
 CREATE INDEX IF NOT EXISTS idx_formation_scenes_match
     ON formation_scenes (match_id, formation, team);
+
+-- Offense/defense phases detected from team centroid positions (homography):
+-- in established play the defending team's centroid is closer to the goal the
+-- play clusters around. Independent of ball detection (has_ball). Unlabelled
+-- stretches between phases are transition / unclear play.
+CREATE TABLE IF NOT EXISTS team_phases (
+    match_id      TEXT    NOT NULL,
+    phase_id      INTEGER NOT NULL,
+    offense_team  TEXT    NOT NULL,   -- 'A' | 'B'
+    defense_team  TEXT    NOT NULL,
+    phase_type    TEXT    NOT NULL,   -- 'attack' (established play near one goal)
+    start_frame   INTEGER NOT NULL,
+    end_frame     INTEGER NOT NULL,
+    start_time_s  DOUBLE  NOT NULL,
+    end_time_s    DOUBLE  NOT NULL,
+    PRIMARY KEY (match_id, phase_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_team_phases_match
+    ON team_phases (match_id, start_frame);
 """
 
 
