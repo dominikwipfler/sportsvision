@@ -34,12 +34,17 @@ class BallDetector:
         model_path: str,
         confidence: float,
         device: str,
+        imgsz: int = 640,
+        half: bool = False,
     ) -> None:
         import ultralytics
 
         self._model = ultralytics.YOLO(model_path)
         self._confidence = confidence
         self._device = device
+        self._imgsz = imgsz
+        # FP16 only makes sense on CUDA; ultralytics raises if half=True on CPU
+        self._half = half and device != "cpu"
 
     def detect(self, frame: np.ndarray) -> Detection | None:  # type: ignore[type-arg]
         """
@@ -54,6 +59,8 @@ class BallDetector:
             conf=self._confidence,
             max_det=1,
             device=self._device,
+            imgsz=self._imgsz,
+            half=self._half,
             verbose=False,
         )
         for r in results:

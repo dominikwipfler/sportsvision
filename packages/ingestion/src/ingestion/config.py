@@ -36,6 +36,11 @@ class IngestionSettings(BaseSettings):
     #    960 — good balance; ~1.7x faster than 1280
     #    640 — fastest; may miss distant players on wide-angle shots
     detection_imgsz: int = 1280
+    # Ball detection input size — independent of detection_imgsz because the
+    # ball is much smaller than players: higher values catch more distant
+    # balls, lower values are faster. 640 matches the previous behaviour
+    # (ultralytics predict default).
+    ball_imgsz: int = 1280
     # half: FP16 inference — ~1.5-2x faster on RTX 30xx/40xx, no quality loss.
     # Automatically disabled when device="cpu" (CPU doesn't support FP16 YOLO).
     half: bool = True

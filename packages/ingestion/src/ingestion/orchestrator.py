@@ -82,6 +82,8 @@ class IngestionOrchestrator:
                     model_path=str(_ball_path),
                     confidence=settings.ball_confidence,
                     device=settings.device,
+                    imgsz=settings.ball_imgsz,
+                    half=settings.half,
                 )
             except Exception as exc:
                 logger.warning("BallDetector: unavailable (%s) — ball detection skipped", exc)
