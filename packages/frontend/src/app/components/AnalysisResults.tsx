@@ -301,6 +301,79 @@ function formatSceneTime(seconds: number): string {
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
+function PhaseTimeline({
+  phases,
+  selectedPhaseId,
+  onSelectPhase,
+  teamAName,
+  teamBName,
+}: {
+  phases: TeamPhase[];
+  selectedPhaseId: number | null;
+  onSelectPhase: (phaseId: number | null) => void;
+  teamAName: string;
+  teamBName: string;
+}) {
+  if (phases.length === 0) return null;
+
+  const totalStart = phases.reduce((min, p) => Math.min(min, p.start_time_s), Infinity);
+  const totalEnd = phases.reduce((max, p) => Math.max(max, p.end_time_s), 0);
+  const totalDuration = totalEnd - totalStart || 1;
+
+  return (
+    <div className="w-full">
+      <div className="relative h-9 bg-slate-100 rounded-lg overflow-hidden">
+        <div
+          className="absolute inset-0 cursor-pointer"
+          onClick={() => onSelectPhase(null)}
+        />
+        {phases.map((ph, i) => {
+          const left = ((ph.start_time_s - totalStart) / totalDuration) * 100;
+          const width = ((ph.end_time_s - ph.start_time_s) / totalDuration) * 100;
+          const isActive = selectedPhaseId === ph.phase_id;
+          const isOffenseA = ph.offense_team === 'A';
+
+          return (
+            <div
+              key={ph.phase_id}
+              onClick={e => { e.stopPropagation(); onSelectPhase(isActive ? null : ph.phase_id); }}
+              className={`absolute top-0.5 bottom-0.5 rounded cursor-pointer transition-all ${
+                isOffenseA ? 'bg-red-500' : 'bg-blue-500'
+              } ${
+                isActive
+                  ? 'opacity-100 ring-2 ring-yellow-400 z-10 shadow-md'
+                  : 'opacity-50 hover:opacity-85'
+              }`}
+              style={{ left: `${left}%`, width: `${Math.max(width, 0.8)}%` }}
+              title={`Phase ${i + 1}: ${isOffenseA ? teamAName : teamBName} Angriff (${formatSceneTime(ph.start_time_s)} – ${formatSceneTime(ph.end_time_s)})`}
+            >
+              {width > 5 && (
+                <span className="text-[10px] text-white font-semibold px-1.5 leading-8 block truncate">
+                  P{i + 1}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex justify-between text-xs text-slate-500 mt-1">
+        <span>{formatSceneTime(totalStart)}</span>
+        <div className="flex gap-3">
+          <span className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full bg-red-500 inline-block" />
+            {teamAName} Angriff
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />
+            {teamBName} Angriff
+          </span>
+        </div>
+        <span>{formatSceneTime(totalEnd)}</span>
+      </div>
+    </div>
+  );
+}
+
 function PhaseVideoPlayer({ matchId, phase, teamLabel }: { matchId: string; phase: TeamPhase; teamLabel: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const src = `${BACKEND_URL}/api/v1/matches/${matchId}/video`;
@@ -1818,6 +1891,16 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     </label>
                   </div>
                 </div>
+
+                {teamPhases.length > 1 && (
+                  <PhaseTimeline
+                    phases={teamPhases}
+                    selectedPhaseId={selectedPhaseId}
+                    onSelectPhase={setSelectedPhaseId}
+                    teamAName={displayTeamAName}
+                    teamBName={displayTeamBName}
+                  />
+                )}
 
                 {selectedPhaseId !== null && availableTrackIds.length > 0 && (
                   (() => {
