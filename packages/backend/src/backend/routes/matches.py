@@ -201,7 +201,7 @@ class MatchPatch(BaseModel):
 
 
 @router.patch("/matches/{match_id}")
-def update_match(match_id: str, body: MatchPatch) -> dict:
+def update_match(match_id: str, body: MatchPatch) -> dict[str, bool]:
     """Update editable metadata for a match (name and team names)."""
     update = body.model_dump(exclude_none=True)
     if not update:
@@ -211,7 +211,7 @@ def update_match(match_id: str, body: MatchPatch) -> dict:
 
 
 @router.delete("/matches/{match_id}", status_code=200)
-def delete_match(match_id: str) -> dict:
+def delete_match(match_id: str) -> dict[str, bool | str]:
     """
     Remove a match from the UI.
 
@@ -506,6 +506,55 @@ def get_match_stats(match_id: str):
     }
 
 
+@router.get("/matches/{match_id}/heatmap/phase/{phase_id}")
+def get_phase_heatmap_data(match_id: str, phase_id: int):
+    """Returns heatmap point cloud for a specific team phase (attack/defense sequence)."""
+    phase_rows = query_duckdb(
+        """
+        SELECT phase_id, offense_team, defense_team, phase_type,
+               start_frame, end_frame, start_time_s, end_time_s
+        FROM team_phases
+        WHERE match_id = ? AND phase_id = ?
+        """,
+        [match_id, phase_id],
+    )
+    if not phase_rows:
+        raise HTTPException(status_code=404, detail="Phase not found")
+
+    p = phase_rows[0]
+    points = query_duckdb(
+        """
+        SELECT p.court_x AS x, p.court_y AS y,
+               CASE WHEN p.team IN ('A', 'B') THEN p.team ELSE 'U' END AS team
+        FROM players p
+        JOIN team_phases tp
+            ON  p.match_id = tp.match_id
+            AND p.frame_id BETWEEN tp.start_frame AND tp.end_frame
+        WHERE p.match_id = ? AND tp.phase_id = ?
+          AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
+          AND p.court_x BETWEEN 0 AND 40 AND p.court_y BETWEEN 0 AND 20
+          AND (p.frame_id % 100) = 0
+        ORDER BY p.frame_id
+        LIMIT 12000
+        """,
+        [match_id, phase_id],
+    )
+
+    return {
+        "phase": {
+            "phase_id": int(p["phase_id"]),
+            "offense_team": str(p["offense_team"]),
+            "defense_team": str(p["defense_team"]),
+            "phase_type": str(p["phase_type"]),
+            "start_frame": int(p["start_frame"]),
+            "end_frame": int(p["end_frame"]),
+            "start_time_s": float(p["start_time_s"]),
+            "end_time_s": float(p["end_time_s"]),
+        },
+        "heatmap_points": _coerce_heatmap_point_rows(points),
+    }
+
+
 @router.get("/matches/{match_id}/scoreboard")
 def get_scoreboard(match_id: str):
     """Returns non-null scoreboard readings (game_time, scores) for a match."""
@@ -604,6 +653,8 @@ def get_goals(match_id: str):
         }
         for r in rows
     ]
+
+
 @router.get("/matches/{match_id}/video")
 def stream_match_video(match_id: str) -> FileResponse:
     """

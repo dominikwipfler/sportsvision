@@ -4,7 +4,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
 import { motion } from 'motion/react';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchTeamPhases, TeamPhase } from './api';
+import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchTeamPhases, TeamPhase, fetchPhaseHeatmapPoints, PhaseHeatmapData } from './api';
 import { ScoreboardCard } from './ScoreboardCard';
 
 const COURT_X = 40;
@@ -626,6 +626,9 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   const displayTeamAName = teamAName.trim() || 'Team A';
   const displayTeamBName = teamBName.trim() || 'Team B';
   const [selectedFormation, setSelectedFormation] = useState<{ team: string; formation: string } | null>(null);
+  const [selectedPhaseId, setSelectedPhaseId] = useState<number | null>(null);
+  const [teamPhases, setTeamPhases] = useState<TeamPhase[]>([]);
+  const [phasePoints, setPhasePoints] = useState<Array<{ x: number; y: number; team: string }> | null>(null);
 
   useEffect(() => {
     if (!matchId) return;
@@ -634,6 +637,23 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     fetchFormationSummary(matchId).then(d => { if (!cancelled && d) setFormationSummary(d); }).catch(() => {});
     return () => { cancelled = true; };
   }, [matchId]);
+
+  useEffect(() => {
+    if (!matchId) return;
+    fetchTeamPhases(matchId).then(setTeamPhases).catch(() => {});
+  }, [matchId]);
+
+  useEffect(() => {
+    if (!matchId || selectedPhaseId === null) {
+      setPhasePoints(null);
+      return;
+    }
+    let cancelled = false;
+    fetchPhaseHeatmapPoints(matchId, selectedPhaseId).then(d => {
+      if (!cancelled && d) setPhasePoints(d.heatmap_points);
+    });
+    return () => { cancelled = true; };
+  }, [matchId, selectedPhaseId]);
 
   const saveName = (val: string) => {
     setDisplayName(val);
@@ -731,11 +751,13 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   );
 
   const densityCloudPoints = useMemo(() => {
-    const realPoints = realStats?.heatmap_points ?? [];
-    if (realPoints.length) {
+    const sourcePoints = (selectedPhaseId !== null && phasePoints !== null)
+      ? phasePoints
+      : (realStats?.heatmap_points ?? []);
+    if (sourcePoints.length) {
       const maxPoints = 3500;
-      const stride = Math.max(1, Math.ceil(realPoints.length / maxPoints));
-      const sampled = realPoints.filter((_, idx) => idx % stride === 0);
+      const stride = Math.max(1, Math.ceil(sourcePoints.length / maxPoints));
+      const sampled = sourcePoints.filter((_, idx) => idx % stride === 0);
       return sampled.flatMap((point, idx) => {
         const clampedX = Math.max(0, Math.min(40, point.x));
         const clampedY = Math.max(0, Math.min(20, point.y));
@@ -806,6 +828,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     heatmapRight,
     leftDominanceByZone,
     rightDominanceByZone,
+    selectedPhaseId,
+    phasePoints,
   ]);
 
   const densityGridCells = useMemo(() => {
@@ -1695,15 +1719,38 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     </button>
                   </div>
 
-                  <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
-                      checked={showUnassignedInHeatmap}
-                      onChange={e => setShowUnassignedInHeatmap(e.target.checked)}
-                    />
-                    Nicht zugeordnete Spieler als 3. Segment anzeigen
-                  </label>
+                  <div className="flex items-center gap-3">
+                    {teamPhases.length > 0 && (
+                      <select
+                        className="text-sm rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-700 shadow-sm focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
+                        value={selectedPhaseId ?? ''}
+                        onChange={e => {
+                          const val = e.target.value;
+                          setSelectedPhaseId(val ? Number(val) : null);
+                        }}
+                      >
+                        <option value="">Gesamtübersicht</option>
+                        {teamPhases.map((ph, i) => {
+                          const label = `Phase #${i + 1}: ${ph.offense_team === 'A' ? displayTeamAName : displayTeamBName} Angriff (${formatSceneTime(ph.start_time_s)} – ${formatSceneTime(ph.end_time_s)})`;
+                          return (
+                            <option key={ph.phase_id} value={ph.phase_id}>
+                              {label}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    )}
+
+                    <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                        checked={showUnassignedInHeatmap}
+                        onChange={e => setShowUnassignedInHeatmap(e.target.checked)}
+                      />
+                      Nicht zugeordnete Spieler als 3. Segment anzeigen
+                    </label>
+                  </div>
                 </div>
 
                 {heatmapMode === 'density' ? (
