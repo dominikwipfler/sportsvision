@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, TypedDict, cast
 
 import cv2
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -507,8 +507,16 @@ def get_match_stats(match_id: str):
 
 
 @router.get("/matches/{match_id}/heatmap/phase/{phase_id}")
-def get_phase_heatmap_data(match_id: str, phase_id: int):
-    """Returns heatmap point cloud for a specific team phase (attack/defense sequence)."""
+def get_phase_heatmap_data(
+    match_id: str,
+    phase_id: int,
+    track_ids: str | None = Query(default=None),
+):
+    """Returns heatmap point cloud for a specific team phase (attack/defense sequence).
+
+    Optional query params:
+      ?track_ids=1,3,7  — filter to specific player track IDs
+    """
     phase_rows = query_duckdb(
         """
         SELECT phase_id, offense_team, defense_team, phase_type,
@@ -522,9 +530,36 @@ def get_phase_heatmap_data(match_id: str, phase_id: int):
         raise HTTPException(status_code=404, detail="Phase not found")
 
     p = phase_rows[0]
-    points = query_duckdb(
+
+    # Available track_ids for this phase (used by frontend for player selection)
+    available_tracks = query_duckdb(
         """
+        SELECT DISTINCT p.track_id, p.team
+        FROM players p
+        JOIN team_phases tp
+            ON  p.match_id = tp.match_id
+            AND p.frame_id BETWEEN tp.start_frame AND tp.end_frame
+        WHERE p.match_id = ? AND tp.phase_id = ?
+          AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
+        ORDER BY p.track_id
+        """,
+        [match_id, phase_id],
+    )
+
+    # Build query with optional track_id filter
+    params: list[object] = [match_id, phase_id]
+    track_filter = ""
+    if track_ids:
+        ids = [int(t.strip()) for t in track_ids.split(",") if t.strip()]
+        if ids:
+            placeholders = ", ".join("?" for _ in ids)
+            track_filter = f" AND p.track_id IN ({placeholders})"
+            params.extend(ids)
+
+    points = query_duckdb(
+        f"""
         SELECT p.court_x AS x, p.court_y AS y,
+               p.track_id,
                CASE WHEN p.team IN ('A', 'B') THEN p.team ELSE 'U' END AS team
         FROM players p
         JOIN team_phases tp
@@ -534,10 +569,11 @@ def get_phase_heatmap_data(match_id: str, phase_id: int):
           AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
           AND p.court_x BETWEEN 0 AND 40 AND p.court_y BETWEEN 0 AND 20
           AND (p.frame_id % 100) = 0
+          {track_filter}
         ORDER BY p.frame_id
         LIMIT 12000
         """,
-        [match_id, phase_id],
+        params,
     )
 
     return {
@@ -551,6 +587,9 @@ def get_phase_heatmap_data(match_id: str, phase_id: int):
             "start_time_s": float(p["start_time_s"]),
             "end_time_s": float(p["end_time_s"]),
         },
+        "available_track_ids": [
+            {"track_id": int(r["track_id"]), "team": str(r["team"])} for r in available_tracks
+        ],
         "heatmap_points": _coerce_heatmap_point_rows(points),
     }
 

@@ -194,16 +194,23 @@ export interface TeamPhase {
 
 export interface PhaseHeatmapData {
   phase: TeamPhase;
+  available_track_ids: Array<{ track_id: number; team: string }>;
   heatmap_points: Array<{ x: number; y: number; team: string }>;
 }
 
 export async function fetchPhaseHeatmapPoints(
   matchId: string,
   phaseId: number,
+  trackIds?: number[],
 ): Promise<PhaseHeatmapData | null> {
   try {
+    const params = new URLSearchParams();
+    if (trackIds && trackIds.length > 0) {
+      params.set('track_ids', trackIds.join(','));
+    }
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const res = await fetch(
-      `${BASE}/api/v1/matches/${matchId}/heatmap/phase/${phaseId}`,
+      `${BASE}/api/v1/matches/${matchId}/heatmap/phase/${phaseId}${qs}`,
     );
     if (!res.ok) return null;
     return res.json() as Promise<PhaseHeatmapData>;

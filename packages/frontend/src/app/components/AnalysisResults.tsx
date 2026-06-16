@@ -301,6 +301,55 @@ function formatSceneTime(seconds: number): string {
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
+function PhaseVideoPlayer({ matchId, phase, teamLabel }: { matchId: string; phase: TeamPhase; teamLabel: string }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const src = `${BACKEND_URL}/api/v1/matches/${matchId}/video`;
+
+  const seekToStart = () => {
+    if (videoRef.current) {
+      videoRef.current.currentTime = phase.start_time_s;
+    }
+  };
+
+  const onTimeUpdate = () => {
+    const vid = videoRef.current;
+    if (vid && !vid.paused && vid.currentTime >= phase.end_time_s) {
+      vid.pause();
+      vid.currentTime = phase.start_time_s;
+    }
+  };
+
+  const onPlay = () => {
+    const vid = videoRef.current;
+    if (vid && vid.currentTime >= phase.end_time_s) {
+      vid.currentTime = phase.start_time_s;
+    }
+  };
+
+  return (
+    <Card className="overflow-hidden border-2 border-sky-200">
+      <div className="bg-gradient-to-r from-sky-600 to-sky-700 px-4 py-2 text-white text-sm font-medium flex items-center gap-2">
+        <Video className="w-4 h-4" />
+        {teamLabel} ({formatSceneTime(phase.start_time_s)} – {formatSceneTime(phase.end_time_s)})
+      </div>
+      <div className="bg-black">
+        <video
+          ref={videoRef}
+          src={src}
+          controls
+          preload="metadata"
+          className="w-full max-h-96"
+          onLoadedMetadata={seekToStart}
+          onTimeUpdate={onTimeUpdate}
+          onPlay={onPlay}
+        >
+          Ihr Browser unterstützt das Video-Element nicht.
+        </video>
+      </div>
+    </Card>
+  );
+}
+
 function ScenePlayer({ matchId, scene }: { matchId: string; scene: FormationScene }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const src = `${BACKEND_URL}/api/v1/matches/${matchId}/video`;
@@ -629,6 +678,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   const [selectedPhaseId, setSelectedPhaseId] = useState<number | null>(null);
   const [teamPhases, setTeamPhases] = useState<TeamPhase[]>([]);
   const [phasePoints, setPhasePoints] = useState<Array<{ x: number; y: number; team: string }> | null>(null);
+  const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([]);
+  const [availableTrackIds, setAvailableTrackIds] = useState<Array<{ track_id: number; team: string }>>([]);
 
   useEffect(() => {
     if (!matchId) return;
@@ -646,14 +697,29 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   useEffect(() => {
     if (!matchId || selectedPhaseId === null) {
       setPhasePoints(null);
+      setAvailableTrackIds([]);
+      setSelectedTrackIds([]);
       return;
     }
     let cancelled = false;
     fetchPhaseHeatmapPoints(matchId, selectedPhaseId).then(d => {
-      if (!cancelled && d) setPhasePoints(d.heatmap_points);
+      if (!cancelled && d) {
+        setPhasePoints(d.heatmap_points);
+        setAvailableTrackIds(d.available_track_ids);
+      }
     });
     return () => { cancelled = true; };
   }, [matchId, selectedPhaseId]);
+
+  // Re-fetch phase points when track-id filter changes
+  useEffect(() => {
+    if (!matchId || selectedPhaseId === null) return;
+    let cancelled = false;
+    fetchPhaseHeatmapPoints(matchId, selectedPhaseId, selectedTrackIds.length ? selectedTrackIds : undefined).then(d => {
+      if (!cancelled && d) setPhasePoints(d.heatmap_points);
+    });
+    return () => { cancelled = true; };
+  }, [matchId, selectedPhaseId, selectedTrackIds]);
 
   const saveName = (val: string) => {
     setDisplayName(val);
@@ -1753,6 +1819,161 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   </div>
                 </div>
 
+                {selectedPhaseId !== null && availableTrackIds.length > 0 && (
+                  (() => {
+                    const byTeam = { A: availableTrackIds.filter(t => t.team === 'A'), B: availableTrackIds.filter(t => t.team === 'B'), U: availableTrackIds.filter(t => t.team === 'U') };
+                    const teamACount = byTeam.A.length;
+                    const teamBCount = byTeam.B.length;
+                    const teamUCount = byTeam.U.length;
+                    const teamASelected = selectedTrackIds.filter(id => byTeam.A.some(t => t.track_id === id)).length;
+                    const teamBSelected = selectedTrackIds.filter(id => byTeam.B.some(t => t.track_id === id)).length;
+                    const teamUSelected = selectedTrackIds.filter(id => byTeam.U.some(t => t.track_id === id)).length;
+                    return (
+                      <Card className="border border-slate-200">
+                        <div className="p-3">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-sm font-semibold text-slate-700">
+                              Spieler filtern
+                            </span>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedTrackIds(availableTrackIds.map(t => t.track_id))}
+                                className="text-xs px-2 py-1 rounded bg-sky-600 text-white hover:bg-sky-700 transition"
+                              >
+                                Alle
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedTrackIds([])}
+                                className="text-xs px-2 py-1 rounded bg-slate-300 text-slate-700 hover:bg-slate-400 transition"
+                              >
+                                Keine
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            {teamACount > 0 && (
+                              <div className="border border-red-200 rounded-lg p-2 bg-red-50/50">
+                                <div className="flex items-center justify-between mb-1.5">
+                                  <span className="text-xs font-bold text-red-700">{displayTeamAName}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const allA = byTeam.A.map(t => t.track_id);
+                                      const allSelected = allA.every(id => selectedTrackIds.includes(id));
+                                      setSelectedTrackIds(prev =>
+                                        allSelected ? prev.filter(id => !allA.includes(id)) : [...new Set([...prev, ...allA])]
+                                      );
+                                    }}
+                                    className="text-[11px] text-red-600 underline hover:text-red-800"
+                                  >
+                                    {teamASelected === teamACount ? 'alle abwählen' : 'alle wählen'}
+                                  </button>
+                                </div>
+                                <div className="flex flex-col gap-1 max-h-40 overflow-y-auto">
+                                  {byTeam.A.map(t => {
+                                    const checked = selectedTrackIds.includes(t.track_id);
+                                    return (
+                                      <label key={t.track_id} className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer hover:bg-red-100/50 rounded px-1 py-0.5">
+                                        <input
+                                          type="checkbox"
+                                          className="h-3.5 w-3.5 rounded border-red-300 text-red-600 focus:ring-red-500"
+                                          checked={checked}
+                                          onChange={() => setSelectedTrackIds(prev =>
+                                            checked ? prev.filter(id => id !== t.track_id) : [...prev, t.track_id]
+                                          )}
+                                        />
+                                        #{t.track_id}
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                            {teamBCount > 0 && (
+                              <div className="border border-blue-200 rounded-lg p-2 bg-blue-50/50">
+                                <div className="flex items-center justify-between mb-1.5">
+                                  <span className="text-xs font-bold text-blue-700">{displayTeamBName}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const allB = byTeam.B.map(t => t.track_id);
+                                      const allSelected = allB.every(id => selectedTrackIds.includes(id));
+                                      setSelectedTrackIds(prev =>
+                                        allSelected ? prev.filter(id => !allB.includes(id)) : [...new Set([...prev, ...allB])]
+                                      );
+                                    }}
+                                    className="text-[11px] text-blue-600 underline hover:text-blue-800"
+                                  >
+                                    {teamBSelected === teamBCount ? 'alle abwählen' : 'alle wählen'}
+                                  </button>
+                                </div>
+                                <div className="flex flex-col gap-1 max-h-40 overflow-y-auto">
+                                  {byTeam.B.map(t => {
+                                    const checked = selectedTrackIds.includes(t.track_id);
+                                    return (
+                                      <label key={t.track_id} className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer hover:bg-blue-100/50 rounded px-1 py-0.5">
+                                        <input
+                                          type="checkbox"
+                                          className="h-3.5 w-3.5 rounded border-blue-300 text-blue-600 focus:ring-blue-500"
+                                          checked={checked}
+                                          onChange={() => setSelectedTrackIds(prev =>
+                                            checked ? prev.filter(id => id !== t.track_id) : [...prev, t.track_id]
+                                          )}
+                                        />
+                                        #{t.track_id}
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                          {teamUCount > 0 && (
+                            <div className="mt-2 border border-slate-200 rounded-lg p-2 bg-slate-50">
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-xs font-bold text-slate-600">Unbekanntes Team</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const allU = byTeam.U.map(t => t.track_id);
+                                    const allSelected = allU.every(id => selectedTrackIds.includes(id));
+                                    setSelectedTrackIds(prev =>
+                                      allSelected ? prev.filter(id => !allU.includes(id)) : [...new Set([...prev, ...allU])]
+                                    );
+                                  }}
+                                  className="text-[11px] text-slate-500 underline hover:text-slate-700"
+                                >
+                                  {teamUSelected === teamUCount ? 'alle abwählen' : 'alle wählen'}
+                                </button>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {byTeam.U.map(t => {
+                                  const checked = selectedTrackIds.includes(t.track_id);
+                                  return (
+                                    <label key={t.track_id} className="flex items-center gap-1 text-xs text-slate-600 cursor-pointer hover:bg-slate-100 rounded px-1.5 py-0.5">
+                                      <input
+                                        type="checkbox"
+                                        className="h-3.5 w-3.5 rounded border-slate-300 text-slate-500 focus:ring-slate-400"
+                                        checked={checked}
+                                        onChange={() => setSelectedTrackIds(prev =>
+                                          checked ? prev.filter(id => id !== t.track_id) : [...prev, t.track_id]
+                                        )}
+                                      />
+                                      #{t.track_id}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </Card>
+                    );
+                  })()
+                )}
+
                 {heatmapMode === 'density' ? (
                   <Card className="shadow-xl border-2 border-slate-200">
                     <div className="p-6 space-y-3">
@@ -1858,6 +2079,17 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   </Card>
                 ))}
                 </div>
+                )}
+
+                {selectedPhaseId !== null && matchId && (
+                  (() => {
+                    const ph = teamPhases.find(p => p.phase_id === selectedPhaseId);
+                    if (!ph) return null;
+                    const label = `${ph.offense_team === 'A' ? displayTeamAName : displayTeamBName} Angriff`;
+                    return (
+                      <PhaseVideoPlayer key={ph.phase_id} matchId={matchId} phase={ph} teamLabel={label} />
+                    );
+                  })()
                 )}
               </div>
             ) : (
