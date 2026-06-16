@@ -1990,7 +1990,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                             </filter>
                           </defs>
 
-                          <rect x={COURT_X} y={COURT_Y} width={COURT_W} height={COURT_H} rx="20" fill="#f8fafc" stroke="#64748b" strokeWidth="4" />
+                          {/* Court surface */}
+                          <rect x={COURT_X} y={COURT_Y} width={COURT_W} height={COURT_H} rx="6" fill="#e8f0e8" stroke="#64748b" strokeWidth="3" />
 
                           {densityGridCells.map(cell => (
                             <rect
@@ -2004,10 +2005,46 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                             />
                           ))}
 
+                          {/* Center line */}
                           <line x1="500" y1="40" x2="500" y2="460" stroke="#94a3b8" strokeWidth="2" strokeDasharray="10 8" />
-                          <circle cx="100" cy="250" r="52" fill="none" stroke="#cbd5e1" strokeWidth="3" />
-                          <circle cx="900" cy="250" r="52" fill="none" stroke="#cbd5e1" strokeWidth="3" />
-                          <circle cx="500" cy="250" r="42" fill="none" stroke="#cbd5e1" strokeWidth="2" />
+                          {/* Center circle */}
+                          <circle cx="500" cy="250" r="42" fill="none" stroke="#94a3b8" strokeWidth="2" />
+
+                          {/* Goals */}
+                          <rect x="28" y="218.5" width="12" height="63" rx="2" fill="none" stroke="#475569" strokeWidth="3" />
+                          <rect x="960" y="218.5" width="12" height="63" rx="2" fill="none" stroke="#475569" strokeWidth="3" />
+
+                          {/* 6m line — Torraum */}
+                          <g stroke="#475569" strokeWidth="2.5" fill="none">
+                            <path d="M 40 92.5 A 138 126 0 0 1 178 218.5" />
+                            <path d="M 178 281.5 A 138 126 0 0 1 40 407.5" />
+                            <line x1="178" y1="218.5" x2="178" y2="281.5" />
+                            <path d="M 960 92.5 A 138 126 0 0 0 822 218.5" />
+                            <path d="M 822 281.5 A 138 126 0 0 0 960 407.5" />
+                            <line x1="822" y1="218.5" x2="822" y2="281.5" />
+                          </g>
+
+                          {/* 9m line — Freiwurflinie (dashed) */}
+                          <g stroke="#94a3b8" strokeWidth="1.5" fill="none" strokeDasharray="6,5">
+                            <path d="M 108 40 A 207 189 0 0 1 247 218.5" />
+                            <path d="M 247 281.5 A 207 189 0 0 1 108 460" />
+                            <line x1="247" y1="218.5" x2="247" y2="281.5" />
+                            <path d="M 753 218.5 A 207 189 0 0 1 892 40" />
+                            <path d="M 892 460 A 207 189 0 0 1 753 281.5" />
+                            <line x1="753" y1="218.5" x2="753" y2="281.5" />
+                          </g>
+
+                          {/* 7m marks */}
+                          <g stroke="#64748b" strokeWidth="2">
+                            <line x1="201" y1="239.5" x2="201" y2="260.5" />
+                            <line x1="799" y1="239.5" x2="799" y2="260.5" />
+                          </g>
+
+                          {/* 4m dots */}
+                          <g fill="#64748b">
+                            <circle cx="132" cy="250" r="3" />
+                            <circle cx="868" cy="250" r="3" />
+                          </g>
 
                           <g filter="url(#density-blur)">
                             {densityCloudPoints.map(point => (
