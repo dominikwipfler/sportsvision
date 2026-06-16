@@ -202,11 +202,15 @@ export async function fetchPhaseHeatmapPoints(
   matchId: string,
   phaseId: number,
   trackIds?: number[],
+  perspective?: 'offense' | 'defense' | 'both',
 ): Promise<PhaseHeatmapData | null> {
   try {
     const params = new URLSearchParams();
     if (trackIds && trackIds.length > 0) {
       params.set('track_ids', trackIds.join(','));
+    }
+    if (perspective && perspective !== 'both') {
+      params.set('perspective', perspective);
     }
     const qs = params.toString() ? `?${params.toString()}` : '';
     const res = await fetch(

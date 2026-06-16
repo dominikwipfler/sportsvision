@@ -745,6 +745,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   const [teamBName, setTeamBName] = useState(data.teamBName || 'Team B');
   const [heatmapMode, setHeatmapMode] = useState<'density' | 'tiles'>('density');
   const [showUnassignedInHeatmap, setShowUnassignedInHeatmap] = useState(false);
+  const [perspective, setPerspective] = useState<'offense' | 'defense' | 'both'>('both');
   const displayTeamAName = teamAName.trim() || 'Team A';
   const displayTeamBName = teamBName.trim() || 'Team B';
   const [selectedFormation, setSelectedFormation] = useState<{ team: string; formation: string } | null>(null);
@@ -775,24 +776,24 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
       return;
     }
     let cancelled = false;
-    fetchPhaseHeatmapPoints(matchId, selectedPhaseId).then(d => {
+    fetchPhaseHeatmapPoints(matchId, selectedPhaseId, undefined, perspective).then(d => {
       if (!cancelled && d) {
         setPhasePoints(d.heatmap_points);
         setAvailableTrackIds(d.available_track_ids);
       }
     });
     return () => { cancelled = true; };
-  }, [matchId, selectedPhaseId]);
+  }, [matchId, selectedPhaseId, perspective]);
 
   // Re-fetch phase points when track-id filter changes
   useEffect(() => {
     if (!matchId || selectedPhaseId === null) return;
     let cancelled = false;
-    fetchPhaseHeatmapPoints(matchId, selectedPhaseId, selectedTrackIds.length ? selectedTrackIds : undefined).then(d => {
+    fetchPhaseHeatmapPoints(matchId, selectedPhaseId, selectedTrackIds.length ? selectedTrackIds : undefined, perspective).then(d => {
       if (!cancelled && d) setPhasePoints(d.heatmap_points);
     });
     return () => { cancelled = true; };
-  }, [matchId, selectedPhaseId, selectedTrackIds]);
+  }, [matchId, selectedPhaseId, selectedTrackIds, perspective]);
 
   const saveName = (val: string) => {
     setDisplayName(val);
@@ -1891,6 +1892,28 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     </label>
                   </div>
                 </div>
+
+                {selectedPhaseId !== null && (
+                  <div className="flex items-center gap-2 text-sm">
+                    <span className="text-slate-500 font-medium">Perspektive:</span>
+                    <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 shadow-sm">
+                      {(['offense', 'defense', 'both'] as const).map(p => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setPerspective(p)}
+                          className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                            perspective === p
+                              ? 'bg-sky-600 text-white shadow'
+                              : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {p === 'offense' ? 'Angriff' : p === 'defense' ? 'Abwehr' : 'Beide'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {teamPhases.length > 1 && (
                   <PhaseTimeline

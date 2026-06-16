@@ -511,11 +511,13 @@ def get_phase_heatmap_data(
     match_id: str,
     phase_id: int,
     track_ids: str | None = Query(default=None),
+    perspective: str = Query(default="both"),
 ):
     """Returns heatmap point cloud for a specific team phase (attack/defense sequence).
 
     Optional query params:
-      ?track_ids=1,3,7  — filter to specific player track IDs
+      ?track_ids=1,3,7          — filter to specific player track IDs
+      ?perspective=offense|defense|both  — filter by team role (default: both)
     """
     phase_rows = query_duckdb(
         """
@@ -532,8 +534,14 @@ def get_phase_heatmap_data(
     p = phase_rows[0]
 
     # Available track_ids for this phase (used by frontend for player selection)
+    perspective_filter = ""
+    if perspective == "offense":
+        perspective_filter = " AND p.team = tp.offense_team"
+    elif perspective == "defense":
+        perspective_filter = " AND p.team = tp.defense_team"
+
     available_tracks = query_duckdb(
-        """
+        f"""
         SELECT DISTINCT p.track_id, p.team
         FROM players p
         JOIN team_phases tp
@@ -541,6 +549,7 @@ def get_phase_heatmap_data(
             AND p.frame_id BETWEEN tp.start_frame AND tp.end_frame
         WHERE p.match_id = ? AND tp.phase_id = ?
           AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
+          {perspective_filter}
         ORDER BY p.track_id
         """,
         [match_id, phase_id],
@@ -569,6 +578,7 @@ def get_phase_heatmap_data(
           AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
           AND p.court_x BETWEEN 0 AND 40 AND p.court_y BETWEEN 0 AND 20
           AND (p.frame_id % 100) = 0
+          {perspective_filter}
           {track_filter}
         ORDER BY p.frame_id
         LIMIT 12000
