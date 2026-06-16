@@ -203,6 +203,8 @@ export async function fetchPhaseHeatmapPoints(
   phaseId: number,
   trackIds?: number[],
   perspective?: 'offense' | 'defense' | 'both',
+  windowStartS?: number,
+  windowEndS?: number,
 ): Promise<PhaseHeatmapData | null> {
   try {
     const params = new URLSearchParams();
@@ -211,6 +213,10 @@ export async function fetchPhaseHeatmapPoints(
     }
     if (perspective && perspective !== 'both') {
       params.set('perspective', perspective);
+    }
+    if (windowStartS !== undefined && windowEndS !== undefined) {
+      params.set('window_start_s', String(windowStartS));
+      params.set('window_end_s', String(windowEndS));
     }
     const qs = params.toString() ? `?${params.toString()}` : '';
     const res = await fetch(

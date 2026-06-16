@@ -2,6 +2,7 @@ import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera,
 import { Card } from './ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
+import { Slider } from './ui/slider';
 import { motion } from 'motion/react';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchTeamPhases, TeamPhase, fetchPhaseHeatmapPoints, PhaseHeatmapData } from './api';
@@ -708,9 +709,10 @@ function OutputVideoTab({
               <span className="px-3 py-1 rounded-full text-sm font-semibold bg-black/60 text-white shadow">
                 Umschaltspiel
               </span>
-            )}
-          </div>
-        )}
+                )}
+                </div>
+                )}
+
         <video
           controls
           className="w-full h-full"
@@ -746,6 +748,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   const [heatmapMode, setHeatmapMode] = useState<'density' | 'tiles'>('density');
   const [showUnassignedInHeatmap, setShowUnassignedInHeatmap] = useState(false);
   const [perspective, setPerspective] = useState<'offense' | 'defense' | 'both'>('both');
+  const [sliderTime, setSliderTime] = useState<number | null>(null);
+  const WINDOW_SIZE = 5;
   const displayTeamAName = teamAName.trim() || 'Team A';
   const displayTeamBName = teamBName.trim() || 'Team B';
   const [selectedFormation, setSelectedFormation] = useState<{ team: string; formation: string } | null>(null);
@@ -773,8 +777,12 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
       setPhasePoints(null);
       setAvailableTrackIds([]);
       setSelectedTrackIds([]);
+      setSliderTime(null);
       return;
     }
+    const ph = teamPhases.find(p => p.phase_id === selectedPhaseId);
+    if (ph) setSliderTime((ph.start_time_s + ph.end_time_s) / 2);
+
     let cancelled = false;
     fetchPhaseHeatmapPoints(matchId, selectedPhaseId, undefined, perspective).then(d => {
       if (!cancelled && d) {
@@ -783,7 +791,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
       }
     });
     return () => { cancelled = true; };
-  }, [matchId, selectedPhaseId, perspective]);
+  }, [matchId, selectedPhaseId, perspective, teamPhases]);
 
   // Re-fetch phase points when track-id filter changes
   useEffect(() => {
@@ -794,6 +802,31 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     });
     return () => { cancelled = true; };
   }, [matchId, selectedPhaseId, selectedTrackIds, perspective]);
+
+  // Debounced slider: re-fetch with time window when slider moves
+  useEffect(() => {
+    if (!matchId || selectedPhaseId === null || sliderTime === null) return;
+    const ph = teamPhases.find(p => p.phase_id === selectedPhaseId);
+    if (!ph) return;
+
+    const halfWindow = WINDOW_SIZE / 2;
+    const winStart = Math.max(ph.start_time_s, sliderTime - halfWindow);
+    const winEnd = Math.min(ph.end_time_s, sliderTime + halfWindow);
+    if (winEnd <= winStart) return;
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchPhaseHeatmapPoints(
+        matchId, selectedPhaseId,
+        selectedTrackIds.length ? selectedTrackIds : undefined,
+        perspective, winStart, winEnd,
+      ).then(d => {
+        if (!cancelled && d) setPhasePoints(d.heatmap_points);
+      });
+    }, 200);
+
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [matchId, selectedPhaseId, sliderTime, selectedTrackIds, perspective, teamPhases]);
 
   const saveName = (val: string) => {
     setDisplayName(val);
@@ -2222,6 +2255,36 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   </Card>
                 ))}
                 </div>
+                )}
+
+                {selectedPhaseId !== null && sliderTime !== null && heatmapMode === 'density' && (
+                  <Card className="border border-slate-200">
+                    <div className="p-4 space-y-2">
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="text-slate-600 font-medium">Zeitfenster</span>
+                        <span className="text-slate-500 text-xs">
+                          {formatSceneTime(Math.max(
+                            (teamPhases.find(p => p.phase_id === selectedPhaseId)?.start_time_s ?? 0),
+                            sliderTime - WINDOW_SIZE / 2,
+                          ))} – {formatSceneTime(Math.min(
+                            (teamPhases.find(p => p.phase_id === selectedPhaseId)?.end_time_s ?? 0),
+                            sliderTime + WINDOW_SIZE / 2,
+                          ))}
+                        </span>
+                      </div>
+                      <Slider
+                        value={[sliderTime]}
+                        onValueChange={([v]) => setSliderTime(v)}
+                        min={teamPhases.find(p => p.phase_id === selectedPhaseId)?.start_time_s ?? 0}
+                        max={teamPhases.find(p => p.phase_id === selectedPhaseId)?.end_time_s ?? 0}
+                        step={0.5}
+                      />
+                      <div className="flex justify-between text-xs text-slate-400">
+                        <span>{formatSceneTime(teamPhases.find(p => p.phase_id === selectedPhaseId)?.start_time_s ?? 0)}</span>
+                        <span>{formatSceneTime(teamPhases.find(p => p.phase_id === selectedPhaseId)?.end_time_s ?? 0)}</span>
+                      </div>
+                    </div>
+                  </Card>
                 )}
 
                 {selectedPhaseId !== null && matchId && (

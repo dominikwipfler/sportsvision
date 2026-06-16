@@ -512,12 +512,15 @@ def get_phase_heatmap_data(
     phase_id: int,
     track_ids: str | None = Query(default=None),
     perspective: str = Query(default="both"),
+    window_start_s: float | None = Query(default=None),
+    window_end_s: float | None = Query(default=None),
 ):
     """Returns heatmap point cloud for a specific team phase (attack/defense sequence).
 
     Optional query params:
       ?track_ids=1,3,7          — filter to specific player track IDs
       ?perspective=offense|defense|both  — filter by team role (default: both)
+      ?window_start_s=120.5&window_end_s=125.5  — time window in seconds (for animated slider)
     """
     phase_rows = query_duckdb(
         """
@@ -532,6 +535,24 @@ def get_phase_heatmap_data(
         raise HTTPException(status_code=404, detail="Phase not found")
 
     p = phase_rows[0]
+
+    phase_start_frame = int(p["start_frame"])
+    phase_end_frame = int(p["end_frame"])
+    phase_start_time = float(p["start_time_s"])
+    phase_end_time = float(p["end_time_s"])
+    phase_frame_count = phase_end_frame - phase_start_frame
+    phase_duration = phase_end_time - phase_start_time
+
+    # Time-window filter for the animated slider
+    window_filter = ""
+    if window_start_s is not None and window_end_s is not None:
+        win_start = max(window_start_s, phase_start_time)
+        win_end = min(window_end_s, phase_end_time)
+        if phase_duration > 0 and phase_frame_count > 0:
+            ratio = phase_frame_count / phase_duration
+            f_start = int(phase_start_frame + (win_start - phase_start_time) * ratio)
+            f_end = int(phase_start_frame + (win_end - phase_start_time) * ratio)
+            window_filter = f" AND p.frame_id BETWEEN {f_start} AND {f_end}"
 
     # Available track_ids for this phase (used by frontend for player selection)
     perspective_filter = ""
@@ -550,6 +571,7 @@ def get_phase_heatmap_data(
         WHERE p.match_id = ? AND tp.phase_id = ?
           AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
           {perspective_filter}
+          {window_filter}
         ORDER BY p.track_id
         """,
         [match_id, phase_id],
@@ -579,6 +601,7 @@ def get_phase_heatmap_data(
           AND p.court_x BETWEEN 0 AND 40 AND p.court_y BETWEEN 0 AND 20
           AND (p.frame_id % 100) = 0
           {perspective_filter}
+          {window_filter}
           {track_filter}
         ORDER BY p.frame_id
         LIMIT 12000
