@@ -2138,6 +2138,14 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                         Farbton zeigt Teamdominanz, Helligkeit die Aktivitaetsdichte pro Bereich.
                       </p>
 
+                      {!heatmapLoading && heatmapPoints !== null && heatmapPoints.length < 10 && selectedTrackIds.length > 0 && (
+                        <div className="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">
+                          Der ausgewählte Spieler hat nur <strong>{heatmapPoints.length}</strong> Datenpunkt{heatmapPoints.length === 1 ? '' : 'e'} in der Heatmap
+                          (benötigt werden ~1000 Frames für eine aussagekräftige Dichte-Darstellung).
+                          Das Sampling (<code className="text-xs bg-amber-100 px-1 rounded">frame_id % 100</code>) reduziert die Datenmenge.
+                        </div>
+                      )}
+
                       <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2">
                         <svg viewBox="0 0 1000 500" className="w-full h-auto">
                           <defs>
