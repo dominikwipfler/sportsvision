@@ -506,122 +506,187 @@ def get_match_stats(match_id: str):
     }
 
 
-@router.get("/matches/{match_id}/heatmap/phase/{phase_id}")
-def get_phase_heatmap_data(
+@router.get("/matches/{match_id}/heatmap-points")
+def get_heatmap_points(
     match_id: str,
-    phase_id: int,
+    phase_id: int | None = Query(default=None),
     track_ids: str | None = Query(default=None),
     perspective: str = Query(default="both"),
     window_start_s: float | None = Query(default=None),
     window_end_s: float | None = Query(default=None),
 ):
-    """Returns heatmap point cloud for a specific team phase (attack/defense sequence).
+    """Unified heatmap point cloud endpoint.
+
+    Returns player position data for the entire match or a specific phase.
+    Supports filtering by track IDs, perspective (phase only), and time window.
 
     Optional query params:
-      ?track_ids=1,3,7          — filter to specific player track IDs
-      ?perspective=offense|defense|both  — filter by team role (default: both)
-      ?window_start_s=120.5&window_end_s=125.5  — time window in seconds (for animated slider)
+      ?phase_id=3                    — filter to a specific team phase
+      ?track_ids=1,3,7               — filter to specific player track IDs
+      ?perspective=offense|defense   — filter by team role (requires phase_id)
+      ?window_start_s=120.5&window_end_s=125.5  — time window in seconds
     """
-    phase_rows = query_duckdb(
-        """
-        SELECT phase_id, offense_team, defense_team, phase_type,
-               start_frame, end_frame, start_time_s, end_time_s
-        FROM team_phases
-        WHERE match_id = ? AND phase_id = ?
-        """,
-        [match_id, phase_id],
+    fps_row = query_duckdb(
+        "SELECT fps, total_frames FROM matches WHERE match_id = ?",
+        [match_id],
     )
-    if not phase_rows:
-        raise HTTPException(status_code=404, detail="Phase not found")
+    if not fps_row:
+        raise HTTPException(status_code=404, detail="Match not found")
+    fps = float(fps_row[0]["fps"]) if fps_row[0]["fps"] else 25.0
+    total_frames = int(fps_row[0]["total_frames"]) if fps_row[0]["total_frames"] else 0
 
-    p = phase_rows[0]
-
-    phase_start_frame = int(p["start_frame"])
-    phase_end_frame = int(p["end_frame"])
-    phase_start_time = float(p["start_time_s"])
-    phase_end_time = float(p["end_time_s"])
-    phase_frame_count = phase_end_frame - phase_start_frame
-    phase_duration = phase_end_time - phase_start_time
-
-    # Time-window filter for the animated slider
-    window_filter = ""
-    if window_start_s is not None and window_end_s is not None:
-        win_start = max(window_start_s, phase_start_time)
-        win_end = min(window_end_s, phase_end_time)
-        if phase_duration > 0 and phase_frame_count > 0:
-            ratio = phase_frame_count / phase_duration
-            f_start = int(phase_start_frame + (win_start - phase_start_time) * ratio)
-            f_end = int(phase_start_frame + (win_end - phase_start_time) * ratio)
-            window_filter = f" AND p.frame_id BETWEEN {f_start} AND {f_end}"
-
-    # Available track_ids for this phase (used by frontend for player selection)
-    perspective_filter = ""
-    if perspective == "offense":
-        perspective_filter = " AND p.team = tp.offense_team"
-    elif perspective == "defense":
-        perspective_filter = " AND p.team = tp.defense_team"
-
-    available_tracks = query_duckdb(
-        f"""
-        SELECT DISTINCT p.track_id, p.team
-        FROM players p
-        JOIN team_phases tp
-            ON  p.match_id = tp.match_id
-            AND p.frame_id BETWEEN tp.start_frame AND tp.end_frame
-        WHERE p.match_id = ? AND tp.phase_id = ?
-          AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
-          {perspective_filter}
-          {window_filter}
-        ORDER BY p.track_id
-        """,
-        [match_id, phase_id],
-    )
-
-    # Build query with optional track_id filter
-    params: list[object] = [match_id, phase_id]
+    # --- Track IDs filter (shared) ---
+    track_ids_params: list[int] = []
     track_filter = ""
     if track_ids:
         ids = [int(t.strip()) for t in track_ids.split(",") if t.strip()]
         if ids:
             placeholders = ", ".join("?" for _ in ids)
             track_filter = f" AND p.track_id IN ({placeholders})"
-            params.extend(ids)
+            track_ids_params = ids
 
-    points = query_duckdb(
-        f"""
-        SELECT p.court_x AS x, p.court_y AS y,
-               p.track_id,
-               CASE WHEN p.team IN ('A', 'B') THEN p.team ELSE 'U' END AS team
-        FROM players p
-        JOIN team_phases tp
-            ON  p.match_id = tp.match_id
-            AND p.frame_id BETWEEN tp.start_frame AND tp.end_frame
-        WHERE p.match_id = ? AND tp.phase_id = ?
-          AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
-          AND p.court_x BETWEEN 0 AND 40 AND p.court_y BETWEEN 0 AND 20
-          AND (p.frame_id % 100) = 0
-          {perspective_filter}
-          {window_filter}
-          {track_filter}
-        ORDER BY p.frame_id
-        LIMIT 12000
-        """,
-        params,
-    )
+    if phase_id is not None:
+        # ── Phase-specific query ──────────────────────────────────────────
+        phase_rows = query_duckdb(
+            """SELECT phase_id, offense_team, defense_team, phase_type,
+                      start_frame, end_frame, start_time_s, end_time_s
+               FROM team_phases
+               WHERE match_id = ? AND phase_id = ?""",
+            [match_id, phase_id],
+        )
+        if not phase_rows:
+            raise HTTPException(status_code=404, detail="Phase not found")
+        p = phase_rows[0]
+
+        phase_start_frame = int(p["start_frame"])
+        phase_end_frame = int(p["end_frame"])
+        phase_start_time = float(p["start_time_s"])
+        phase_end_time = float(p["end_time_s"])
+        phase_frame_count = phase_end_frame - phase_start_frame
+        phase_duration = phase_end_time - phase_start_time
+
+        # Time-window clamped to phase bounds
+        window_filter = ""
+        if window_start_s is not None and window_end_s is not None:
+            win_start = max(window_start_s, phase_start_time)
+            win_end = min(window_end_s, phase_end_time)
+            if phase_duration > 0 and phase_frame_count > 0:
+                ratio = phase_frame_count / phase_duration
+                f_start = int(phase_start_frame + (win_start - phase_start_time) * ratio)
+                f_end = int(phase_start_frame + (win_end - phase_start_time) * ratio)
+                window_filter = f" AND p.frame_id BETWEEN {f_start} AND {f_end}"
+
+        # Perspective filter (only meaningful within a phase)
+        perspective_filter = ""
+        if perspective == "offense":
+            perspective_filter = " AND p.team = tp.offense_team"
+        elif perspective == "defense":
+            perspective_filter = " AND p.team = tp.defense_team"
+
+        base_params = [match_id, phase_id]
+
+        available_tracks = query_duckdb(
+            f"""SELECT p.track_id, p.team,
+                       MIN(p.frame_id) AS first_frame,
+                       MAX(p.frame_id) AS last_frame,
+                       COUNT(*) AS frame_count
+                FROM players p
+                JOIN team_phases tp
+                    ON  p.match_id = tp.match_id
+                    AND p.frame_id BETWEEN tp.start_frame AND tp.end_frame
+                WHERE p.match_id = ? AND tp.phase_id = ?
+                  AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
+                  {perspective_filter} {window_filter}
+                GROUP BY p.track_id, p.team
+                ORDER BY p.track_id""",
+            base_params,
+        )
+
+        params = base_params + track_ids_params
+        points = query_duckdb(
+            f"""SELECT p.court_x AS x, p.court_y AS y, p.track_id,
+                       CASE WHEN p.team IN ('A', 'B') THEN p.team ELSE 'U' END AS team
+                FROM players p
+                JOIN team_phases tp
+                    ON  p.match_id = tp.match_id
+                    AND p.frame_id BETWEEN tp.start_frame AND tp.end_frame
+                WHERE p.match_id = ? AND tp.phase_id = ?
+                  AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
+                  AND p.court_x BETWEEN 0 AND 40 AND p.court_y BETWEEN 0 AND 20
+                  AND (p.frame_id % 100) = 0
+                  {perspective_filter} {window_filter} {track_filter}
+                ORDER BY p.frame_id
+                LIMIT 12000""",
+            params,
+        )
+    else:
+        # ── Global match query ────────────────────────────────────────────
+        window_filter = ""
+        if window_start_s is not None and window_end_s is not None:
+            f_start = max(0, int(window_start_s * fps))
+            f_end = min(total_frames, int(window_end_s * fps))
+            window_filter = f" AND p.frame_id BETWEEN {f_start} AND {f_end}"
+
+        # Perspective filter in global mode: join team_phases to determine
+        # offense/defense per frame across the whole match.
+        perspective_join = ""
+        perspective_cond = ""
+        if perspective == "offense":
+            perspective_join = """JOIN team_phases tp
+                ON  p.match_id = tp.match_id
+                AND p.frame_id BETWEEN tp.start_frame AND tp.end_frame"""
+            perspective_cond = " AND p.team = tp.offense_team"
+        elif perspective == "defense":
+            perspective_join = """JOIN team_phases tp
+                ON  p.match_id = tp.match_id
+                AND p.frame_id BETWEEN tp.start_frame AND tp.end_frame"""
+            perspective_cond = " AND p.team = tp.defense_team"
+
+        base_params = [match_id]
+
+        available_tracks = query_duckdb(
+            f"""SELECT p.track_id, p.team,
+                       MIN(p.frame_id) AS first_frame,
+                       MAX(p.frame_id) AS last_frame,
+                       COUNT(*) AS frame_count
+                FROM players p
+                {perspective_join}
+                WHERE p.match_id = ?
+                  AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
+                  {perspective_cond} {window_filter}
+                GROUP BY p.track_id, p.team
+                ORDER BY p.track_id""",
+            base_params,
+        )
+
+        params = base_params + track_ids_params
+        points = query_duckdb(
+            f"""SELECT p.court_x AS x, p.court_y AS y, p.track_id,
+                       CASE WHEN p.team IN ('A', 'B') THEN p.team ELSE 'U' END AS team
+                FROM players p
+                {perspective_join}
+                WHERE p.match_id = ?
+                  AND p.court_x IS NOT NULL AND p.court_y IS NOT NULL
+                  AND p.court_x BETWEEN 0 AND 40 AND p.court_y BETWEEN 0 AND 20
+                  AND (p.frame_id % 100) = 0
+                  {perspective_cond} {window_filter} {track_filter}
+                ORDER BY p.frame_id
+                LIMIT 12000""",
+            params,
+        )
 
     return {
-        "phase": {
-            "phase_id": int(p["phase_id"]),
-            "offense_team": str(p["offense_team"]),
-            "defense_team": str(p["defense_team"]),
-            "phase_type": str(p["phase_type"]),
-            "start_frame": int(p["start_frame"]),
-            "end_frame": int(p["end_frame"]),
-            "start_time_s": float(p["start_time_s"]),
-            "end_time_s": float(p["end_time_s"]),
-        },
         "available_track_ids": [
-            {"track_id": int(r["track_id"]), "team": str(r["team"])} for r in available_tracks
+            {
+                "track_id": int(r["track_id"]),
+                "team": str(r["team"]),
+                "first_frame": int(r["first_frame"]),
+                "last_frame": int(r["last_frame"]),
+                "frame_count": int(r["frame_count"]),
+                "first_time_s": round(int(r["first_frame"]) / fps, 1),
+                "last_time_s": round(int(r["last_frame"]) / fps, 1),
+            }
+            for r in available_tracks
         ],
         "heatmap_points": _coerce_heatmap_point_rows(points),
     }

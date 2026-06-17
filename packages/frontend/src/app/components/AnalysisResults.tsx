@@ -5,7 +5,7 @@ import { Badge } from './ui/badge';
 import { Slider } from './ui/slider';
 import { motion } from 'motion/react';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchTeamPhases, TeamPhase, fetchPhaseHeatmapPoints, PhaseHeatmapData } from './api';
+import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchTeamPhases, TeamPhase, fetchHeatmapPoints, TrackInfo } from './api';
 import { ScoreboardCard } from './ScoreboardCard';
 
 const COURT_X = 40;
@@ -755,9 +755,10 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   const [selectedFormation, setSelectedFormation] = useState<{ team: string; formation: string } | null>(null);
   const [selectedPhaseId, setSelectedPhaseId] = useState<number | null>(null);
   const [teamPhases, setTeamPhases] = useState<TeamPhase[]>([]);
-  const [phasePoints, setPhasePoints] = useState<Array<{ x: number; y: number; team: string }> | null>(null);
+  const [heatmapPoints, setHeatmapPoints] = useState<Array<{ x: number; y: number; team: string }> | null>(null);
+  const [heatmapLoading, setHeatmapLoading] = useState(false);
   const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([]);
-  const [availableTrackIds, setAvailableTrackIds] = useState<Array<{ track_id: number; team: string }>>([]);
+  const [availableTrackIds, setAvailableTrackIds] = useState<TrackInfo[]>([]);
 
   useEffect(() => {
     if (!matchId) return;
@@ -772,61 +773,77 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     fetchTeamPhases(matchId).then(setTeamPhases).catch(() => {});
   }, [matchId]);
 
+  // Initialize slider time when phase selection changes
   useEffect(() => {
-    if (!matchId || selectedPhaseId === null) {
-      setPhasePoints(null);
-      setAvailableTrackIds([]);
-      setSelectedTrackIds([]);
+    if (selectedPhaseId !== null) {
+      const ph = teamPhases.find(p => p.phase_id === selectedPhaseId);
+      if (ph) setSliderTime((ph.start_time_s + ph.end_time_s) / 2);
+    } else {
       setSliderTime(null);
+    }
+  }, [selectedPhaseId, teamPhases]);
+
+  // Unified heatmap fetch — fires on every filter change except slider debounce
+  useEffect(() => {
+    if (!matchId) {
+      setHeatmapPoints(null);
+      setAvailableTrackIds([]);
       return;
     }
-    const ph = teamPhases.find(p => p.phase_id === selectedPhaseId);
-    if (ph) setSliderTime((ph.start_time_s + ph.end_time_s) / 2);
-
     let cancelled = false;
-    fetchPhaseHeatmapPoints(matchId, selectedPhaseId, undefined, perspective).then(d => {
+    setHeatmapLoading(true);
+
+    fetchHeatmapPoints(matchId, {
+      phaseId: selectedPhaseId ?? undefined,
+      trackIds: selectedTrackIds.length ? selectedTrackIds : undefined,
+      perspective,
+    }).then(d => {
       if (!cancelled && d) {
-        setPhasePoints(d.heatmap_points);
+        setHeatmapPoints(d.heatmap_points);
         setAvailableTrackIds(d.available_track_ids);
       }
-    });
-    return () => { cancelled = true; };
-  }, [matchId, selectedPhaseId, perspective, teamPhases]);
-
-  // Re-fetch phase points when track-id filter changes
-  useEffect(() => {
-    if (!matchId || selectedPhaseId === null) return;
-    let cancelled = false;
-    fetchPhaseHeatmapPoints(matchId, selectedPhaseId, selectedTrackIds.length ? selectedTrackIds : undefined, perspective).then(d => {
-      if (!cancelled && d) setPhasePoints(d.heatmap_points);
+      if (!cancelled) setHeatmapLoading(false);
     });
     return () => { cancelled = true; };
   }, [matchId, selectedPhaseId, selectedTrackIds, perspective]);
 
   // Debounced slider: re-fetch with time window when slider moves
   useEffect(() => {
-    if (!matchId || selectedPhaseId === null || sliderTime === null) return;
-    const ph = teamPhases.find(p => p.phase_id === selectedPhaseId);
-    if (!ph) return;
+    if (!matchId || sliderTime === null) return;
+
+    const ph = selectedPhaseId !== null
+      ? teamPhases.find(p => p.phase_id === selectedPhaseId)
+      : null;
 
     const halfWindow = WINDOW_SIZE / 2;
-    const winStart = Math.max(ph.start_time_s, sliderTime - halfWindow);
-    const winEnd = Math.min(ph.end_time_s, sliderTime + halfWindow);
+    let winStart: number;
+    let winEnd: number;
+
+    if (ph) {
+      winStart = Math.max(ph.start_time_s, sliderTime - halfWindow);
+      winEnd = Math.min(ph.end_time_s, sliderTime + halfWindow);
+    } else {
+      const dur = realStats?.duration_seconds ?? 0;
+      winStart = Math.max(0, sliderTime - halfWindow);
+      winEnd = Math.min(dur, sliderTime + halfWindow);
+    }
     if (winEnd <= winStart) return;
 
     let cancelled = false;
     const timer = setTimeout(() => {
-      fetchPhaseHeatmapPoints(
-        matchId, selectedPhaseId,
-        selectedTrackIds.length ? selectedTrackIds : undefined,
-        perspective, winStart, winEnd,
-      ).then(d => {
-        if (!cancelled && d) setPhasePoints(d.heatmap_points);
+      fetchHeatmapPoints(matchId, {
+        phaseId: selectedPhaseId ?? undefined,
+        trackIds: selectedTrackIds.length ? selectedTrackIds : undefined,
+        perspective,
+        windowStartS: winStart,
+        windowEndS: winEnd,
+      }).then(d => {
+        if (!cancelled && d) setHeatmapPoints(d.heatmap_points);
       });
     }, 200);
 
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [matchId, selectedPhaseId, sliderTime, selectedTrackIds, perspective, teamPhases]);
+  }, [matchId, selectedPhaseId, sliderTime, selectedTrackIds, perspective, realStats?.duration_seconds]);
 
   const saveName = (val: string) => {
     setDisplayName(val);
@@ -924,9 +941,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   );
 
   const densityCloudPoints = useMemo(() => {
-    const sourcePoints = (selectedPhaseId !== null && phasePoints !== null)
-      ? phasePoints
-      : (realStats?.heatmap_points ?? []);
+    const hasFilter = selectedTrackIds.length > 0 || perspective !== 'both' || sliderTime !== null;
+    const sourcePoints = heatmapLoading ? [] : (heatmapPoints ?? (hasFilter ? [] : realStats?.heatmap_points ?? []));
     if (sourcePoints.length) {
       const maxPoints = 3500;
       const stride = Math.max(1, Math.ceil(sourcePoints.length / maxPoints));
@@ -955,6 +971,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
         }));
       });
     }
+
+    if (hasFilter) return [];
 
     const fallbackSeeds = [
       ...(heatmapLeft ?? []).map(zone => {
@@ -995,14 +1013,14 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
       }));
     });
   }, [
+    heatmapPoints,
+    heatmapLoading,
     realStats,
     showUnassignedInHeatmap,
     heatmapLeft,
     heatmapRight,
     leftDominanceByZone,
     rightDominanceByZone,
-    selectedPhaseId,
-    phasePoints,
   ]);
 
   const densityGridCells = useMemo(() => {
@@ -1926,27 +1944,25 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   </div>
                 </div>
 
-                {selectedPhaseId !== null && (
-                  <div className="flex items-center gap-2 text-sm">
-                    <span className="text-slate-500 font-medium">Perspektive:</span>
-                    <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 shadow-sm">
-                      {(['offense', 'defense', 'both'] as const).map(p => (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => setPerspective(p)}
-                          className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
-                            perspective === p
-                              ? 'bg-sky-600 text-white shadow'
-                              : 'text-slate-600 hover:bg-slate-100'
-                          }`}
-                        >
-                          {p === 'offense' ? 'Angriff' : p === 'defense' ? 'Abwehr' : 'Beide'}
-                        </button>
-                      ))}
-                    </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-slate-500 font-medium">Perspektive:</span>
+                  <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 shadow-sm">
+                    {(['offense', 'defense', 'both'] as const).map(p => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setPerspective(p)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                          perspective === p
+                            ? 'bg-sky-600 text-white shadow'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {p === 'offense' ? 'Angriff' : p === 'defense' ? 'Abwehr' : 'Beide'}
+                      </button>
+                    ))}
                   </div>
-                )}
+                </div>
 
                 {teamPhases.length > 1 && (
                   <PhaseTimeline
@@ -1958,7 +1974,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   />
                 )}
 
-                {selectedPhaseId !== null && availableTrackIds.length > 0 && (
+                {availableTrackIds.length > 0 && (
                   (() => {
                     const byTeam = { A: availableTrackIds.filter(t => t.team === 'A'), B: availableTrackIds.filter(t => t.team === 'B'), U: availableTrackIds.filter(t => t.team === 'U') };
                     const teamACount = byTeam.A.length;
@@ -2014,16 +2030,22 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                                   {byTeam.A.map(t => {
                                     const checked = selectedTrackIds.includes(t.track_id);
                                     return (
-                                      <label key={t.track_id} className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer hover:bg-red-100/50 rounded px-1 py-0.5">
+                                      <label key={t.track_id} className="flex items-start gap-1.5 text-xs text-slate-700 cursor-pointer hover:bg-red-100/50 rounded px-1 py-0.5">
                                         <input
                                           type="checkbox"
-                                          className="h-3.5 w-3.5 rounded border-red-300 text-red-600 focus:ring-red-500"
+                                          className="mt-0.5 h-3.5 w-3.5 rounded border-red-300 text-red-600 focus:ring-red-500 shrink-0"
                                           checked={checked}
                                           onChange={() => setSelectedTrackIds(prev =>
                                             checked ? prev.filter(id => id !== t.track_id) : [...prev, t.track_id]
                                           )}
                                         />
-                                        #{t.track_id}
+                                        <span className="leading-tight">
+                                          <span className="font-medium">#{t.track_id}</span>
+                                          <span className="text-[10px] text-slate-500 block">
+                                            {formatSceneTime(t.first_time_s)}–{formatSceneTime(t.last_time_s)}
+                                            <span className="ml-1">({t.frame_count}x)</span>
+                                          </span>
+                                        </span>
                                       </label>
                                     );
                                   })}
@@ -2052,16 +2074,22 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                                   {byTeam.B.map(t => {
                                     const checked = selectedTrackIds.includes(t.track_id);
                                     return (
-                                      <label key={t.track_id} className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer hover:bg-blue-100/50 rounded px-1 py-0.5">
+                                      <label key={t.track_id} className="flex items-start gap-1.5 text-xs text-slate-700 cursor-pointer hover:bg-blue-100/50 rounded px-1 py-0.5">
                                         <input
                                           type="checkbox"
-                                          className="h-3.5 w-3.5 rounded border-blue-300 text-blue-600 focus:ring-blue-500"
+                                          className="mt-0.5 h-3.5 w-3.5 rounded border-blue-300 text-blue-600 focus:ring-blue-500 shrink-0"
                                           checked={checked}
                                           onChange={() => setSelectedTrackIds(prev =>
                                             checked ? prev.filter(id => id !== t.track_id) : [...prev, t.track_id]
                                           )}
                                         />
-                                        #{t.track_id}
+                                        <span className="leading-tight">
+                                          <span className="font-medium">#{t.track_id}</span>
+                                          <span className="text-[10px] text-slate-500 block">
+                                            {formatSceneTime(t.first_time_s)}–{formatSceneTime(t.last_time_s)}
+                                            <span className="ml-1">({t.frame_count}x)</span>
+                                          </span>
+                                        </span>
                                       </label>
                                     );
                                   })}
@@ -2091,16 +2119,21 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                                 {byTeam.U.map(t => {
                                   const checked = selectedTrackIds.includes(t.track_id);
                                   return (
-                                    <label key={t.track_id} className="flex items-center gap-1 text-xs text-slate-600 cursor-pointer hover:bg-slate-100 rounded px-1.5 py-0.5">
+                                    <label key={t.track_id} className="flex items-start gap-1 text-xs text-slate-600 cursor-pointer hover:bg-slate-100 rounded px-1.5 py-0.5">
                                       <input
                                         type="checkbox"
-                                        className="h-3.5 w-3.5 rounded border-slate-300 text-slate-500 focus:ring-slate-400"
+                                        className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-slate-500 focus:ring-slate-400 shrink-0"
                                         checked={checked}
                                         onChange={() => setSelectedTrackIds(prev =>
                                           checked ? prev.filter(id => id !== t.track_id) : [...prev, t.track_id]
                                         )}
                                       />
-                                      #{t.track_id}
+                                      <span className="leading-tight">
+                                        <span className="font-medium">#{t.track_id}</span>
+                                        <span className="text-[10px] text-slate-400 block">
+                                          {formatSceneTime(t.first_time_s)}–{formatSceneTime(t.last_time_s)}
+                                        </span>
+                                      </span>
                                     </label>
                                   );
                                 })}
@@ -2257,35 +2290,42 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                 </div>
                 )}
 
-                {selectedPhaseId !== null && sliderTime !== null && heatmapMode === 'density' && (
-                  <Card className="border border-slate-200">
-                    <div className="p-4 space-y-2">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-slate-600 font-medium">Zeitfenster</span>
-                        <span className="text-slate-500 text-xs">
-                          {formatSceneTime(Math.max(
-                            (teamPhases.find(p => p.phase_id === selectedPhaseId)?.start_time_s ?? 0),
-                            sliderTime - WINDOW_SIZE / 2,
-                          ))} – {formatSceneTime(Math.min(
-                            (teamPhases.find(p => p.phase_id === selectedPhaseId)?.end_time_s ?? 0),
-                            sliderTime + WINDOW_SIZE / 2,
-                          ))}
-                        </span>
+                {heatmapMode === 'density' && (() => {
+                  const sliderPhase = selectedPhaseId !== null
+                    ? teamPhases.find(p => p.phase_id === selectedPhaseId)
+                    : null;
+                  const sliderMin = sliderPhase?.start_time_s ?? 0;
+                  const sliderMax = sliderPhase?.end_time_s ?? realStats?.duration_seconds ?? 0;
+                  const displaySliderValue = sliderTime ?? (sliderPhase
+                    ? (sliderPhase.start_time_s + sliderPhase.end_time_s) / 2
+                    : sliderMax / 2);
+                  const halfWindow = WINDOW_SIZE / 2;
+                  const winStart = Math.max(sliderMin, displaySliderValue - halfWindow);
+                  const winEnd = Math.min(sliderMax, displaySliderValue + halfWindow);
+                  return (
+                    <Card className="border border-slate-200">
+                      <div className="p-4 space-y-2">
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-slate-600 font-medium">Zeitfenster</span>
+                          <span className="text-slate-500 text-xs">
+                            {formatSceneTime(winStart)} – {formatSceneTime(winEnd)}
+                          </span>
+                        </div>
+                        <Slider
+                          value={[displaySliderValue]}
+                          onValueChange={([v]) => setSliderTime(v)}
+                          min={sliderMin}
+                          max={Math.max(sliderMin, sliderMax)}
+                          step={0.5}
+                        />
+                        <div className="flex justify-between text-xs text-slate-400">
+                          <span>{formatSceneTime(sliderMin)}</span>
+                          <span>{formatSceneTime(sliderMax)}</span>
+                        </div>
                       </div>
-                      <Slider
-                        value={[sliderTime]}
-                        onValueChange={([v]) => setSliderTime(v)}
-                        min={teamPhases.find(p => p.phase_id === selectedPhaseId)?.start_time_s ?? 0}
-                        max={teamPhases.find(p => p.phase_id === selectedPhaseId)?.end_time_s ?? 0}
-                        step={0.5}
-                      />
-                      <div className="flex justify-between text-xs text-slate-400">
-                        <span>{formatSceneTime(teamPhases.find(p => p.phase_id === selectedPhaseId)?.start_time_s ?? 0)}</span>
-                        <span>{formatSceneTime(teamPhases.find(p => p.phase_id === selectedPhaseId)?.end_time_s ?? 0)}</span>
-                      </div>
-                    </div>
-                  </Card>
-                )}
+                    </Card>
+                  );
+                })()}
 
                 {selectedPhaseId !== null && matchId && (
                   (() => {

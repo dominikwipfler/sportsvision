@@ -192,38 +192,48 @@ export interface TeamPhase {
   end_time_s: number;
 }
 
-export interface PhaseHeatmapData {
-  phase: TeamPhase;
-  available_track_ids: Array<{ track_id: number; team: string }>;
+export interface TrackInfo {
+  track_id: number;
+  team: string;
+  first_frame: number;
+  last_frame: number;
+  frame_count: number;
+  first_time_s: number;
+  last_time_s: number;
+}
+
+export interface HeatmapPointsData {
+  available_track_ids: TrackInfo[];
   heatmap_points: Array<{ x: number; y: number; team: string }>;
 }
 
-export async function fetchPhaseHeatmapPoints(
+export async function fetchHeatmapPoints(
   matchId: string,
-  phaseId: number,
-  trackIds?: number[],
-  perspective?: 'offense' | 'defense' | 'both',
-  windowStartS?: number,
-  windowEndS?: number,
-): Promise<PhaseHeatmapData | null> {
+  opts?: {
+    phaseId?: number;
+    trackIds?: number[];
+    perspective?: 'offense' | 'defense' | 'both';
+    windowStartS?: number;
+    windowEndS?: number;
+  },
+): Promise<HeatmapPointsData | null> {
   try {
     const params = new URLSearchParams();
-    if (trackIds && trackIds.length > 0) {
-      params.set('track_ids', trackIds.join(','));
+    if (opts?.phaseId !== undefined) params.set('phase_id', String(opts.phaseId));
+    if (opts?.trackIds && opts.trackIds.length > 0) {
+      params.set('track_ids', opts.trackIds.join(','));
     }
-    if (perspective && perspective !== 'both') {
-      params.set('perspective', perspective);
+    if (opts?.perspective && opts.perspective !== 'both') {
+      params.set('perspective', opts.perspective);
     }
-    if (windowStartS !== undefined && windowEndS !== undefined) {
-      params.set('window_start_s', String(windowStartS));
-      params.set('window_end_s', String(windowEndS));
+    if (opts?.windowStartS !== undefined && opts?.windowEndS !== undefined) {
+      params.set('window_start_s', String(opts.windowStartS));
+      params.set('window_end_s', String(opts.windowEndS));
     }
     const qs = params.toString() ? `?${params.toString()}` : '';
-    const res = await fetch(
-      `${BASE}/api/v1/matches/${matchId}/heatmap/phase/${phaseId}${qs}`,
-    );
+    const res = await fetch(`${BASE}/api/v1/matches/${matchId}/heatmap-points${qs}`);
     if (!res.ok) return null;
-    return res.json() as Promise<PhaseHeatmapData>;
+    return res.json() as Promise<HeatmapPointsData>;
   } catch {
     return null;
   }
