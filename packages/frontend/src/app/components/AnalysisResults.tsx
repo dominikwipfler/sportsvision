@@ -748,8 +748,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   const [heatmapMode, setHeatmapMode] = useState<'density' | 'tiles'>('density');
   const [showUnassignedInHeatmap, setShowUnassignedInHeatmap] = useState(false);
   const [perspective, setPerspective] = useState<'offense' | 'defense' | 'both'>('both');
-  const [sliderTime, setSliderTime] = useState<number | null>(null);
-  const WINDOW_SIZE = 5;
+  const [windowRange, setWindowRange] = useState<[number, number] | null>(null);
   const displayTeamAName = teamAName.trim() || 'Team A';
   const displayTeamBName = teamBName.trim() || 'Team B';
   const [selectedFormation, setSelectedFormation] = useState<{ team: string; formation: string } | null>(null);
@@ -773,13 +772,13 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     fetchTeamPhases(matchId).then(setTeamPhases).catch(() => {});
   }, [matchId]);
 
-  // Initialize slider time when phase selection changes
+  // Initialize window range when phase selection changes
   useEffect(() => {
     if (selectedPhaseId !== null) {
       const ph = teamPhases.find(p => p.phase_id === selectedPhaseId);
-      if (ph) setSliderTime((ph.start_time_s + ph.end_time_s) / 2);
+      if (ph) setWindowRange([ph.start_time_s, ph.end_time_s]);
     } else {
-      setSliderTime(null);
+      setWindowRange(null);
     }
   }, [selectedPhaseId, teamPhases]);
 
@@ -807,26 +806,11 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     return () => { cancelled = true; };
   }, [matchId, selectedPhaseId, selectedTrackIds, perspective]);
 
-  // Debounced slider: re-fetch with time window when slider moves
+  // Debounced time window: re-fetch when slider range changes
   useEffect(() => {
-    if (!matchId || sliderTime === null) return;
+    if (!matchId || windowRange === null) return;
 
-    const ph = selectedPhaseId !== null
-      ? teamPhases.find(p => p.phase_id === selectedPhaseId)
-      : null;
-
-    const halfWindow = WINDOW_SIZE / 2;
-    let winStart: number;
-    let winEnd: number;
-
-    if (ph) {
-      winStart = Math.max(ph.start_time_s, sliderTime - halfWindow);
-      winEnd = Math.min(ph.end_time_s, sliderTime + halfWindow);
-    } else {
-      const dur = realStats?.duration_seconds ?? 0;
-      winStart = Math.max(0, sliderTime - halfWindow);
-      winEnd = Math.min(dur, sliderTime + halfWindow);
-    }
+    const [winStart, winEnd] = windowRange;
     if (winEnd <= winStart) return;
 
     let cancelled = false;
@@ -843,7 +827,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     }, 200);
 
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [matchId, selectedPhaseId, sliderTime, selectedTrackIds, perspective, realStats?.duration_seconds]);
+  }, [windowRange, selectedPhaseId, matchId, realStats?.duration_seconds]);
 
   const saveName = (val: string) => {
     setDisplayName(val);
@@ -941,7 +925,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   );
 
   const densityCloudPoints = useMemo(() => {
-    const hasFilter = selectedTrackIds.length > 0 || perspective !== 'both' || sliderTime !== null;
+    const hasFilter = selectedTrackIds.length > 0 || perspective !== 'both' || windowRange !== null;
     const sourcePoints = heatmapLoading ? [] : (heatmapPoints ?? (hasFilter ? [] : realStats?.heatmap_points ?? []));
     if (sourcePoints.length) {
       const maxPoints = 3500;
@@ -2296,24 +2280,31 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     : null;
                   const sliderMin = sliderPhase?.start_time_s ?? 0;
                   const sliderMax = sliderPhase?.end_time_s ?? realStats?.duration_seconds ?? 0;
-                  const displaySliderValue = sliderTime ?? (sliderPhase
-                    ? (sliderPhase.start_time_s + sliderPhase.end_time_s) / 2
-                    : sliderMax / 2);
-                  const halfWindow = WINDOW_SIZE / 2;
-                  const winStart = Math.max(sliderMin, displaySliderValue - halfWindow);
-                  const winEnd = Math.min(sliderMax, displaySliderValue + halfWindow);
+                  const defaultRange: [number, number] = [sliderMin, sliderMax];
+                  const currentRange = windowRange ?? defaultRange;
                   return (
                     <Card className="border border-slate-200">
                       <div className="p-4 space-y-2">
                         <div className="flex items-center justify-between text-sm">
                           <span className="text-slate-600 font-medium">Zeitfenster</span>
-                          <span className="text-slate-500 text-xs">
-                            {formatSceneTime(winStart)} – {formatSceneTime(winEnd)}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-slate-500 text-xs">
+                              {formatSceneTime(currentRange[0])} – {formatSceneTime(currentRange[1])}
+                            </span>
+                            {windowRange !== null && (
+                              <button
+                                type="button"
+                                onClick={() => setWindowRange(null)}
+                                className="text-xs px-2 py-1 rounded bg-slate-200 text-slate-600 hover:bg-slate-300 transition"
+                              >
+                                Zurücksetzen
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <Slider
-                          value={[displaySliderValue]}
-                          onValueChange={([v]) => setSliderTime(v)}
+                          value={currentRange}
+                          onValueChange={([s, e]) => setWindowRange([s, e])}
                           min={sliderMin}
                           max={Math.max(sliderMin, sliderMax)}
                           step={0.5}
@@ -2321,6 +2312,42 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                         <div className="flex justify-between text-xs text-slate-400">
                           <span>{formatSceneTime(sliderMin)}</span>
                           <span>{formatSceneTime(sliderMax)}</span>
+                        </div>
+                        <div className="flex items-center gap-4 pt-1">
+                          <div className="flex items-center gap-1">
+                            <label className="text-xs text-slate-500">Start:</label>
+                            <input
+                              type="number"
+                              className="w-20 text-xs rounded border border-slate-300 px-2 py-1 text-slate-700"
+                              value={Math.round(currentRange[0] * 10) / 10}
+                              min={sliderMin}
+                              max={currentRange[1]}
+                              step={0.5}
+                              onChange={e => {
+                                const v = parseFloat(e.target.value);
+                                if (!isNaN(v) && v < currentRange[1]) {
+                                  setWindowRange([v, currentRange[1]]);
+                                }
+                              }}
+                            />
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <label className="text-xs text-slate-500">Ende:</label>
+                            <input
+                              type="number"
+                              className="w-20 text-xs rounded border border-slate-300 px-2 py-1 text-slate-700"
+                              value={Math.round(currentRange[1] * 10) / 10}
+                              min={currentRange[0]}
+                              max={sliderMax}
+                              step={0.5}
+                              onChange={e => {
+                                const v = parseFloat(e.target.value);
+                                if (!isNaN(v) && v > currentRange[0]) {
+                                  setWindowRange([currentRange[0], v]);
+                                }
+                              }}
+                            />
+                          </div>
                         </div>
                       </div>
                     </Card>
