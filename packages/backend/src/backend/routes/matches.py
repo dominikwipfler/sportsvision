@@ -675,6 +675,15 @@ def get_heatmap_points(
             params,
         )
 
+    # Deduplicate: each track_id under the team with the most frames
+    best: dict[int, dict[str, int | str]] = {}
+    for r in cast(list[dict[str, int | str]], available_tracks):
+        tid = int(r["track_id"])
+        cnt = int(r["frame_count"])
+        if tid not in best or cnt > int(best[tid]["frame_count"]):
+            best[tid] = r
+    deduped = list(best.values())
+
     return {
         "available_track_ids": [
             {
@@ -686,7 +695,7 @@ def get_heatmap_points(
                 "first_time_s": round(int(r["first_frame"]) / fps, 1),
                 "last_time_s": round(int(r["last_frame"]) / fps, 1),
             }
-            for r in available_tracks
+            for r in deduped
         ],
         "heatmap_points": _coerce_heatmap_point_rows(points),
     }
