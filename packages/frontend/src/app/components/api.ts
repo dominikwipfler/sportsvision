@@ -263,6 +263,27 @@ export async function fetchPlays(
   }
 }
 
+export interface TeamPhase {
+  phase_id: number;
+  offense_team: string;
+  defense_team: string;
+  phase_type: string;
+  start_frame: number;
+  end_frame: number;
+  start_time_s: number;
+  end_time_s: number;
+}
+
+export async function fetchTeamPhases(matchId: string): Promise<TeamPhase[]> {
+  try {
+    const res = await fetch(`${BASE}/api/v1/matches/${matchId}/team-phases`);
+    if (!res.ok) return [];
+    return res.json() as Promise<TeamPhase[]>;
+  } catch {
+    return [];
+  }
+}
+
 export async function deleteMatch(matchId: string): Promise<void> {
   const res = await fetch(`${BASE}/api/v1/matches/${matchId}`, { method: 'DELETE' });
   if (!res.ok) throw new Error('Fehler beim Löschen');

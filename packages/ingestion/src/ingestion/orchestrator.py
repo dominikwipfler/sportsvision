@@ -34,6 +34,7 @@ from ingestion.pipeline import court as _court_mod
 from ingestion.pipeline import detection as _det_mod
 from ingestion.pipeline import pose as _pose_mod
 from ingestion.pipeline import team as _team_mod
+from ingestion.pipeline import tracking_postprocessing as _postproc
 from ingestion.pipeline.ball import BallDetector
 from ingestion.pipeline.court import CourtMapper
 from ingestion.pipeline.court_reference import COURT_REFERENCE
@@ -81,6 +82,8 @@ class IngestionOrchestrator:
                     model_path=str(_ball_path),
                     confidence=settings.ball_confidence,
                     device=settings.device,
+                    imgsz=settings.ball_imgsz,
+                    half=settings.half,
                 )
             except Exception as exc:
                 logger.warning("BallDetector: unavailable (%s) — ball detection skipped", exc)
@@ -165,8 +168,7 @@ class IngestionOrchestrator:
             try:
                 for vf in iter_sampled_frames(video_path, warmup_limit):
                     players_raw = self._person_detector.detect(vf.frame)
-                    for det in players_raw:
-                        self._team.collect(vf.frame, det.bbox)
+                    self._team.collect_players(vf.frame, [det.bbox for det in players_raw])
                 self._team.fit()
                 logger.info("Team classifier fitted")
             except NotImplementedError:
@@ -235,7 +237,34 @@ class IngestionOrchestrator:
             assert output_video_path is not None
             _ensure_h264(output_video_path)
 
-        logger.info("Phase 3: post-processing (velocities + ball carrier)")
+        logger.info("Phase 3a: ghost track cleanup")
+        n_reassigned, n_dropped = _postproc.filter_ghosts(
+            conn,
+            match_id,
+            ghost_threshold=settings.ghost_threshold,
+            max_reassign_dist=settings.max_reassign_dist,
+        )
+        logger.info("  %d reassigned, %d dropped", n_reassigned, n_dropped)
+
+        if settings.id_switch_max_gap > 0:
+            logger.info("Phase 3b: ID switch detection and merging")
+            switches = _postproc.detect_id_switches(
+                conn,
+                match_id,
+                max_gap=settings.id_switch_max_gap,
+                max_dist=settings.id_switch_max_dist,
+            )
+            if switches:
+                n_merged = _postproc.merge_id_switches(conn, match_id, switches)
+                logger.info("  %d ID switch(es) merged", n_merged)
+            else:
+                logger.info("  no ID switches detected")
+
+        logger.info("Phase 3c: track interpolation")
+        n_interpolated = _postproc.interpolate_tracks(conn, match_id)
+        logger.info("  %d rows inserted", n_interpolated)
+
+        logger.info("Phase 4: post-processing (velocities + ball carrier)")
         _compute_velocities(conn, match_id, meta.fps)
         _mark_ball_carrier(conn, match_id)
 
@@ -270,13 +299,15 @@ class IngestionOrchestrator:
             with contextlib.suppress(NotImplementedError):
                 ball_raw = self._ball_detector.detect(frame)
 
-        players: list[PlayerState] = []
-        for det in players_raw:
-            team = det.class_name  # fallback: use YOLO class label
-            if self._team is not None and self._team.is_fitted:
-                with contextlib.suppress(NotImplementedError):
-                    team = self._team.classify(frame, det.bbox)
+        # Classify all players of the frame in one call — the full-frame
+        # preprocessing inside the classifier runs once, not once per player.
+        teams: list[str] = [det.class_name for det in players_raw]  # fallback: YOLO class label
+        if self._team is not None and self._team.is_fitted and players_raw:
+            with contextlib.suppress(NotImplementedError):
+                teams = self._team.classify_players(frame, [det.bbox for det in players_raw])
 
+        players: list[PlayerState] = []
+        for det, team in zip(players_raw, teams, strict=True):
             court_pos: tuple[float, float] | None = None
             if self._court is not None:
                 with contextlib.suppress(NotImplementedError):

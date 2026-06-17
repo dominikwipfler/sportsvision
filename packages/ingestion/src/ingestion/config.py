@@ -36,6 +36,11 @@ class IngestionSettings(BaseSettings):
     #    960 — good balance; ~1.7x faster than 1280
     #    640 — fastest; may miss distant players on wide-angle shots
     detection_imgsz: int = 1280
+    # Ball detection input size — independent of detection_imgsz because the
+    # ball is much smaller than players: higher values catch more distant
+    # balls, lower values are faster. 640 matches the previous behaviour
+    # (ultralytics predict default).
+    ball_imgsz: int = 1280
     # half: FP16 inference — ~1.5-2x faster on RTX 30xx/40xx, no quality loss.
     # Automatically disabled when device="cpu" (CPU doesn't support FP16 YOLO).
     half: bool = True
@@ -56,6 +61,17 @@ class IngestionSettings(BaseSettings):
     # frame_id in DuckDB still reflects the original video frame number so
     # timestamps and velocity computations remain correct.
     frame_stride: int = 1
+
+    # Tracking post-processing (Phase 3)
+    # ghost_threshold: tracks seen in fewer frames than this are treated as spurious.
+    ghost_threshold: int = 10
+    # max_reassign_dist: before dropping a ghost detection, try to reassign it to the
+    # nearest stable track if within this pixel distance.
+    max_reassign_dist: float = 150.0
+    # id_switch_max_gap / id_switch_max_dist: criteria for ID-switch detection.
+    # Set id_switch_max_gap = 0 to disable ID-switch merging entirely.
+    id_switch_max_gap: int = 8
+    id_switch_max_dist: float = 100.0
 
 
 settings = IngestionSettings()

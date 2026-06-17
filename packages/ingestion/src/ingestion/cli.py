@@ -16,6 +16,7 @@ import argparse
 import logging
 import sys
 from pathlib import Path
+from typing import Any
 
 from ingestion.config import IngestionSettings
 from ingestion.orchestrator import IngestionOrchestrator
@@ -39,6 +40,13 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PX",
         help="Detection input size in pixels (e.g. 640, 960, 1280). Smaller = faster.",
+    )
+    p.add_argument(
+        "--ball-imgsz",
+        type=int,
+        default=None,
+        metavar="PX",
+        help="Ball detection input size in pixels (overrides ball_imgsz). Higher catches distant balls.",
     )
     p.add_argument(
         "--no-half",
@@ -77,7 +85,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(1)
 
     # Override settings from CLI flags where provided
-    overrides: dict[str, object] = {}
+    overrides: dict[str, Any] = {}
     if args.device:
         overrides["device"] = args.device
     if args.calibration:
@@ -86,6 +94,8 @@ def main(argv: list[str] | None = None) -> None:
         overrides["duckdb_path"] = args.db
     if args.imgsz:
         overrides["detection_imgsz"] = args.imgsz
+    if args.ball_imgsz:
+        overrides["ball_imgsz"] = args.ball_imgsz
     if args.no_half:
         overrides["half"] = False
     if args.stride:

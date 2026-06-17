@@ -3,8 +3,8 @@ import { Card } from './ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
 import { motion } from 'motion/react';
-import { useState, useEffect, useRef, useMemo } from 'react';
-import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchPlaySummary, fetchPlays, labelPlayEvent, PlaySummary, PlayEvent, PlayEventDetails } from './api';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchPlaySummary, fetchPlays, labelPlayEvent, PlaySummary, PlayEvent, PlayEventDetails, fetchTeamPhases, TeamPhase } from './api';
 import { ScoreboardCard } from './ScoreboardCard';
 
 const COURT_X = 40;
@@ -667,9 +667,42 @@ function FormationScenesView({
   );
 }
 
-function OutputVideoTab({ matchId }: { matchId?: string }) {
+function OutputVideoTab({
+  matchId,
+  teamAName,
+  teamBName,
+}: {
+  matchId?: string;
+  teamAName: string;
+  teamBName: string;
+}) {
   const [videoPath, setVideoPath] = useState<string | null>(null);
-  const [status, setStatus] = useState<'loading' | 'processing' | 'ready' | 'error'>('loading');
+  const [status, setStatus] = useState<
+    'loading' | 'processing' | 'ready' | 'unavailable' | 'error'
+  >('loading');  const [phases, setPhases] = useState<TeamPhase[]>([]);
+  const [currentPhase, setCurrentPhase] = useState<TeamPhase | null>(null);
+
+  useEffect(() => {
+    if (!matchId) return;
+    let cancelled = false;
+    fetchTeamPhases(matchId).then((ps) => {
+      if (!cancelled) setPhases(ps);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [matchId]);
+
+  const handleTimeUpdate = useCallback(
+    (e: React.SyntheticEvent<HTMLVideoElement>) => {
+      const t = e.currentTarget.currentTime;
+      const phase = phases.find((p) => t >= p.start_time_s && t <= p.end_time_s) ?? null;
+      setCurrentPhase((prev) => (prev?.phase_id === phase?.phase_id ? prev : phase));
+    },
+    [phases],
+  );
+
+  const teamName = (team: string) => (team === 'A' ? teamAName : teamBName);
 
   useEffect(() => {
     if (!matchId) {
@@ -690,9 +723,13 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
         if (result.status === 'ready') {
           setVideoPath(`${BACKEND_URL}/api/v1/videos/${matchId}/output/video`);
           setStatus('ready');
-        } else {
+        } else if (result.status === 'processing') {
           setStatus('processing');
           timeoutId = setTimeout(checkVideo, 5000);
+        } else {
+          // Terminal without a video file: annotation was skipped at upload
+          // (status "done" + video_path null) or the pipeline failed.
+          setStatus('unavailable');
         }
       } catch {
         if (!cancelled) setStatus('error');
@@ -724,6 +761,21 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
     );
   }
 
+  if (status === 'unavailable') {
+    return (
+      <Card className="p-8 shadow-xl border-2 border-gray-200">
+        <div className="flex flex-col items-center justify-center py-12">
+          <Video className="w-12 h-12 text-gray-400 mb-4" />
+          <p className="text-lg text-gray-600">Kein annotiertes Video</p>
+          <p className="text-sm text-gray-500 mt-2">
+            Für dieses Match wurde kein annotiertes Video erzeugt. Aktivieren Sie die Option
+            beim Upload, um eines zu generieren.
+          </p>
+        </div>
+      </Card>
+    );
+  }
+
   if (status === 'error' || !videoPath) {
     return (
       <Card className="p-8 shadow-xl border-2 border-red-200">
@@ -748,10 +800,29 @@ function OutputVideoTab({ matchId }: { matchId?: string }) {
         Das annotierte Video mit Bounding Boxes und Spieler-Tracking.
       </p>
       <div className="relative aspect-video bg-black rounded-lg overflow-hidden">
+        {phases.length > 0 && (
+          <div className="absolute top-3 left-3 z-10 pointer-events-none">
+            {currentPhase ? (
+              <div className="flex gap-2">
+                <span className="px-3 py-1 rounded-full text-sm font-semibold bg-orange-500/90 text-white shadow">
+                  Angriff: {teamName(currentPhase.offense_team)}
+                </span>
+                <span className="px-3 py-1 rounded-full text-sm font-semibold bg-sky-700/90 text-white shadow">
+                  Abwehr: {teamName(currentPhase.defense_team)}
+                </span>
+              </div>
+            ) : (
+              <span className="px-3 py-1 rounded-full text-sm font-semibold bg-black/60 text-white shadow">
+                Umschaltspiel
+              </span>
+            )}
+          </div>
+        )}
         <video
           controls
           className="w-full h-full"
           src={videoPath}
+          onTimeUpdate={handleTimeUpdate}
           onError={(e) => {
             const target = e.target as HTMLVideoElement;
             console.error("Video load error:", target.error?.code, target.src);
@@ -2077,7 +2148,11 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
           </TabsContent>
 
           <TabsContent value="output" className="mt-6">
-            <OutputVideoTab matchId={matchId} />
+            <OutputVideoTab
+              matchId={matchId}
+              teamAName={displayTeamAName}
+              teamBName={displayTeamBName}
+            />
           </TabsContent>
         </Tabs>
       </motion.div>

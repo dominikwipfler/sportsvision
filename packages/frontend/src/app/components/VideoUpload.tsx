@@ -2,6 +2,8 @@ import { Upload, Video, Loader2 } from 'lucide-react';
 import { useState, useCallback } from 'react';
 import { Card } from './ui/card';
 import { Button } from './ui/button';
+import { Checkbox } from './ui/checkbox';
+import { Label } from './ui/label';
 import { motion } from 'motion/react';
 
 interface UploadResponse {
@@ -21,6 +23,7 @@ export function VideoUpload({ onVideoUpload }: VideoUploadProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [annotateVideo, setAnnotateVideo] = useState(false);
 
   const uploadToBackend = useCallback(async (file: File) => {
     setIsUploading(true);
@@ -31,6 +34,7 @@ export function VideoUpload({ onVideoUpload }: VideoUploadProps) {
     try {
       const formData = new FormData();
       formData.append('file', file);
+      formData.append('annotate_video', annotateVideo ? 'true' : 'false');
       console.log("DEBUG: FormData created, file in formData:", formData.get('file'));
 
       const response = await fetch(`${BACKEND_URL}/api/v1/videos/upload`, {
@@ -57,7 +61,7 @@ export function VideoUpload({ onVideoUpload }: VideoUploadProps) {
     } finally {
       setIsUploading(false);
     }
-  }, [onVideoUpload]);
+  }, [onVideoUpload, annotateVideo]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -128,6 +132,18 @@ export function VideoUpload({ onVideoUpload }: VideoUploadProps) {
           <div className="flex gap-2 items-center text-sm text-gray-500 bg-sky-50 px-4 py-2 rounded-full border border-sky-200">
             <Video className="w-4 h-4" />
             <span>MP4, AVI, MOV, MKV</span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="annotate-video"
+              checked={annotateVideo}
+              onCheckedChange={(checked) => setAnnotateVideo(checked === true)}
+              disabled={isUploading}
+            />
+            <Label htmlFor="annotate-video" className="text-sm text-gray-500 font-normal">
+              Annotiertes Debug-Video erzeugen (langsamer)
+            </Label>
           </div>
 
           <label htmlFor="video-upload">

@@ -9,13 +9,14 @@ Usage (same interface as the previous K-Means stub):
 
     # Warm-up: collect samples from the first N frames
     for frame, detections in warmup_frames:
-        for det in detections:
-            classifier.collect(frame, det.bbox)
+        classifier.collect_players(frame, [det.bbox for det in detections])
 
     classifier.fit()   # runs HDBSCAN on all collected features
 
-    # Classification: one call per player per frame
-    team = classifier.classify(frame, detection.bbox)  # "A" | "B" | "unknown"
+    # Classification: one call per frame for all players — the expensive
+    # full-frame preprocessing (white balance + CLAHE) runs once per frame,
+    # not once per player.
+    teams = classifier.classify_players(frame, [det.bbox for det in detections])
 
 Algorithm
 ---------
@@ -69,20 +70,31 @@ class TeamClassifier:
         return self._fitted
 
     def collect(self, frame: np.ndarray, bbox: BoundingBox) -> None:
-        """Extract a jersey-colour feature vector and accumulate it.
+        """Extract a jersey-colour feature vector for one player and accumulate it.
 
-        Call for every player detection during the warm-up phase.
+        Prefer collect_players() when the frame has several detections — it
+        preprocesses the frame only once.
         """
-        frame = _preprocess(frame)
-        h, w = frame.shape[:2]
-        feat = self._extractor.extract(
-            frame,
-            (bbox.x1, bbox.y1, bbox.x2, bbox.y2),
-            frame_w=w,
-            frame_h=h,
-        )
-        if feat is not None:
-            self._samples.append(feat)
+        self.collect_players(frame, [bbox])
+
+    def collect_players(self, frame: np.ndarray, bboxes: list[BoundingBox]) -> None:
+        """Extract and accumulate feature vectors for all players of one frame.
+
+        Call once per frame during the warm-up phase.
+        """
+        if not bboxes:
+            return
+        pre = _preprocess(frame)
+        h, w = pre.shape[:2]
+        for bbox in bboxes:
+            feat = self._extractor.extract(
+                pre,
+                (bbox.x1, bbox.y1, bbox.x2, bbox.y2),
+                frame_w=w,
+                frame_h=h,
+            )
+            if feat is not None:
+                self._samples.append(feat)
 
     def fit(self) -> None:
         """Cluster all accumulated samples with HDBSCAN.
@@ -132,32 +144,48 @@ class TeamClassifier:
     def classify(self, frame: np.ndarray, bbox: BoundingBox) -> str:
         """Classify one player as 'A', 'B', or 'unknown'.
 
-        Uses nearest-centroid assignment in the fitted scaled colour space.
-        Returns 'unknown' if the classifier has not been fitted yet.
+        Prefer classify_players() when the frame has several detections — it
+        preprocesses the frame only once.
         """
+        return self.classify_players(frame, [bbox])[0]
+
+    def classify_players(self, frame: np.ndarray, bboxes: list[BoundingBox]) -> list[str]:
+        """Classify all players of one frame as 'A', 'B', or 'unknown'.
+
+        Uses nearest-centroid assignment in the fitted scaled colour space.
+        Returns 'unknown' entries if the classifier has not been fitted yet.
+        The expensive full-frame preprocessing runs once per call, so this is
+        ~len(bboxes)x cheaper than calling classify() per player.
+        """
+        if not bboxes:
+            return []
         if not self._fitted or self._color_centroids is None:
-            return _UNKNOWN
+            return [_UNKNOWN] * len(bboxes)
 
-        frame = _preprocess(frame)
-        h, w = frame.shape[:2]
-        feat = self._extractor.extract(
-            frame,
-            (bbox.x1, bbox.y1, bbox.x2, bbox.y2),
-            frame_w=w,
-            frame_h=h,
-        )
-        if feat is None:
-            return _UNKNOWN
+        pre = _preprocess(frame)
+        h, w = pre.shape[:2]
+        teams: list[str] = []
+        for bbox in bboxes:
+            feat = self._extractor.extract(
+                pre,
+                (bbox.x1, bbox.y1, bbox.x2, bbox.y2),
+                frame_w=w,
+                frame_h=h,
+            )
+            if feat is None:
+                teams.append(_UNKNOWN)
+                continue
 
-        # Scale the 19 colour features with the fitted StandardScaler
-        color_feat = feat[:19].reshape(1, -1)
-        color_scaled = self._engine._scaler.transform(color_feat)[0]
+            # Scale the 19 colour features with the fitted StandardScaler
+            color_feat = feat[:19].reshape(1, -1)
+            color_scaled = self._engine._scaler.transform(color_feat)[0]
 
-        # Nearest centroid in scaled colour space → cluster label → team string
-        dists = np.linalg.norm(self._color_centroids - color_scaled, axis=1)
-        nearest_lbl = self._centroid_labels[int(np.argmin(dists))]
+            # Nearest centroid in scaled colour space → cluster label → team string
+            dists = np.linalg.norm(self._color_centroids - color_scaled, axis=1)
+            nearest_lbl = self._centroid_labels[int(np.argmin(dists))]
+            teams.append(self._label_to_team.get(nearest_lbl, _UNKNOWN))
 
-        return self._label_to_team.get(nearest_lbl, _UNKNOWN)
+        return teams
 
 
 def _preprocess(frame: np.ndarray) -> np.ndarray:
