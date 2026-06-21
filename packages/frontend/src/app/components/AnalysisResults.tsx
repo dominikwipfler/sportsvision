@@ -1,4 +1,4 @@
-import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X, ChevronDown, ChevronUp, ArrowLeft } from 'lucide-react';
+import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X, ChevronDown, ChevronUp, ArrowLeft, Crosshair } from 'lucide-react';
 import { Card } from './ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
@@ -231,6 +231,16 @@ function EditableFieldDark({
   );
 }
 
+interface Throw {
+  frame_id: number;
+  track_id: number;
+  team: string;
+  court_x: number;
+  court_y: number;
+  is_goal: boolean;
+  throw_type: string;
+}
+
 interface AnalysisData {
   duration: number;
   playersDetected: number;
@@ -269,6 +279,7 @@ interface AnalysisData {
     distance: number;
     team: 'A' | 'B';
   }>;
+  throws: Throw[];
   events: Array<{
     time: string;
     type: string;
@@ -758,6 +769,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   const [heatmapLoading, setHeatmapLoading] = useState(false);
   const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([]);
   const [availableTrackIds, setAvailableTrackIds] = useState<TrackInfo[]>([]);
+  const [hoveredThrow, setHoveredThrow] = useState<Throw | null>(null);
+  const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
 
   useEffect(() => {
     if (!matchId) return;
@@ -1687,7 +1700,19 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
             </Card>
           </TabsContent>
 
-          <TabsContent value="shots" className="mt-6">
+          <TabsContent value="shots" className="mt-6 space-y-6">
+            {/* Work-in-Progress Hinweis */}
+            <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 flex items-center gap-3 shadow-sm">
+              <span className="text-amber-600 text-xl">⚙️</span>
+              <div>
+                <p className="font-semibold text-amber-800">Work in Progress</p>
+                <p className="text-sm text-amber-700">
+                  Dieser Tab zeigt aktuell synthetische Beispieldaten aus einer CSV.
+                  Die finale Implementierung wird die Daten aus der DuckDB-Datenbank laden.
+                </p>
+              </div>
+            </div>
+
             <Card className="shadow-xl border-2 border-blue-200">
               <div className="p-8">
                 <h3 className="text-2xl font-bold mb-6 flex items-center gap-2">
@@ -1777,6 +1802,206 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                 </div>
               </div>
             </Card>
+
+            {/* Wurf-Karte: mini SVG court with throw positions + tooltip */}
+            <Card className="shadow-xl border-2 border-blue-200">
+              <div className="p-8">
+                <h3 className="text-2xl font-bold mb-6 flex items-center gap-2">
+                  <Crosshair className="w-6 h-6 text-blue-600" />
+                  Wurf-Positionen auf dem Feld
+                </h3>
+                <div className="flex justify-center relative">
+                  <svg viewBox="0 0 1000 500" className="w-full max-w-2xl" style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.1))' }}>
+                    {/* Court surface */}
+                    <rect x="40" y="40" width="920" height="420" fill="#e8f5e9" stroke="#2e7d32" strokeWidth="3" rx="4" />
+                    {/* Center line */}
+                    <line x1="500" y1="40" x2="500" y2="460" stroke="#2e7d32" strokeWidth="2" strokeDasharray="8,4" />
+                    {/* Center circle */}
+                    <circle cx="500" cy="250" r="60" fill="none" stroke="#2e7d32" strokeWidth="2" />
+                    {/* Left goal (6m arc) */}
+                    <path d="M 40 160 A 60 60 0 0 1 40 340" fill="none" stroke="#2e7d32" strokeWidth="2" />
+                    {/* Left goal (9m dashed) */}
+                    <path d="M 40 110 A 90 90 0 0 1 40 390" fill="none" stroke="#2e7d32" strokeWidth="2" strokeDasharray="6,4" />
+                    {/* Right goal (6m arc) */}
+                    <path d="M 960 160 A 60 60 0 0 0 960 340" fill="none" stroke="#2e7d32" strokeWidth="2" />
+                    {/* Right goal (9m dashed) */}
+                    <path d="M 960 110 A 90 90 0 0 0 960 390" fill="none" stroke="#2e7d32" strokeWidth="2" strokeDasharray="6,4" />
+                    {/* Goals */}
+                    <rect x="20" y="210" width="20" height="80" fill="#1565c0" rx="2" />
+                    <rect x="960" y="210" width="20" height="80" fill="#1565c0" rx="2" />
+
+                    {/* Throw positions */}
+                    {data.throws.map((t, i) => {
+                      const svgX = 40 + (t.court_x / 40) * 920;
+                      const svgY = 40 + (t.court_y / 20) * 420;
+                      const isGoal = t.is_goal;
+                      return (
+                        <g key={i}>
+                          <circle
+                            cx={svgX} cy={svgY} r="14"
+                            fill={isGoal ? '#16a34a' : '#dc2626'}
+                            stroke="#fff" strokeWidth="3"
+                            opacity={hoveredThrow === t ? "1" : "0.85"}
+                            style={{ cursor: 'pointer', transition: 'opacity 0.15s' }}
+                            onMouseMove={(e) => {
+                              const rect = (e.currentTarget.closest('svg') as SVGSVGElement).getBoundingClientRect();
+                              setTooltipPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                              setHoveredThrow(t);
+                            }}
+                            onMouseLeave={() => setHoveredThrow(null)}
+                          />
+                        </g>
+                      );
+                    })}
+
+                    {/* Legend */}
+                    <g transform="translate(760, 16)">
+                      <circle cx="0" cy="0" r="8" fill="#16a34a" stroke="#fff" strokeWidth="2" />
+                      <text x="14" y="4" fontSize="13" fill="#374151">Tor</text>
+                      <circle cx="80" cy="0" r="8" fill="#dc2626" stroke="#fff" strokeWidth="2" />
+                      <text x="94" y="4" fontSize="13" fill="#374151">Fehlwurf</text>
+                    </g>
+                  </svg>
+
+                  {/* Floating tooltip */}
+                  {hoveredThrow && (
+                    <div
+                      className="absolute pointer-events-none bg-gray-900 text-white text-sm rounded-lg px-4 py-3 shadow-xl z-10"
+                      style={{
+                        left: tooltipPos.x + 16,
+                        top: tooltipPos.y - 10,
+                        minWidth: 180,
+                      }}
+                    >
+                      <div className="flex items-center gap-2 mb-1.5">
+                        <span className={`w-2.5 h-2.5 rounded-full ${hoveredThrow.is_goal ? 'bg-green-400' : 'bg-red-400'}`} />
+                        <span className="font-bold">{hoveredThrow.is_goal ? 'Tor' : 'Fehlwurf'}</span>
+                      </div>
+                      <div className="space-y-0.5 text-gray-300 text-xs">
+                        <div>Spieler: <span className="text-white font-medium">#{hoveredThrow.track_id}</span></div>
+                        <div>Team: <span className="text-white font-medium">Team {hoveredThrow.team}</span></div>
+                        <div>Wurfart: <span className="text-white font-medium">{hoveredThrow.throw_type}</span></div>
+                        <div>Position: <span className="text-white font-medium">({hoveredThrow.court_x.toFixed(1)}, {hoveredThrow.court_y.toFixed(1)})</span></div>
+                        <div>Frame: <span className="text-white font-medium">#{hoveredThrow.frame_id}</span></div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </Card>
+
+            {/* Wurf-Typen + Spieler-Aufteilung */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <Card className="shadow-xl border-2 border-blue-200">
+                <div className="p-8">
+                  <h4 className="text-xl font-bold mb-4 flex items-center gap-2">
+                    <BarChart3 className="w-5 h-5 text-blue-600" />
+                    Wurfarten
+                  </h4>
+                  <div className="space-y-3">
+                    {(() => {
+                      const typeCount = new Map<string, { total: number; goals: number }>();
+                      for (const t of data.throws) {
+                        const cur = typeCount.get(t.throw_type) || { total: 0, goals: 0 };
+                        cur.total++;
+                        if (t.is_goal) cur.goals++;
+                        typeCount.set(t.throw_type, cur);
+                      }
+                      const sorted = [...typeCount.entries()].sort((a, b) => b[1].total - a[1].total);
+                      const maxTotal = sorted[0]?.[1].total || 1;
+                      return sorted.map(([type, stats]) => (
+                        <div key={type}>
+                          <div className="flex justify-between text-sm mb-1">
+                            <span className="font-medium text-gray-700">{type}</span>
+                            <span className="text-gray-500">{stats.goals}/{stats.total} ({stats.total > 0 ? Math.round(stats.goals / stats.total * 100) : 0}%)</span>
+                          </div>
+                          <div className="flex gap-0.5 h-5 rounded-full overflow-hidden">
+                            <div
+                              className="bg-green-500 transition-all"
+                              style={{ width: `${(stats.goals / maxTotal) * 100}%` }}
+                            />
+                            <div
+                              className="bg-red-400 transition-all"
+                              style={{ width: `${((stats.total - stats.goals) / maxTotal) * 100}%` }}
+                            />
+                          </div>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                </div>
+              </Card>
+
+              <Card className="shadow-xl border-2 border-blue-200">
+                <div className="p-8">
+                  <h4 className="text-xl font-bold mb-4 flex items-center gap-2">
+                    <Users className="w-5 h-5 text-blue-600" />
+                    Würfe pro Spieler
+                  </h4>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b-2 border-blue-200 bg-blue-50">
+                          <th className="text-left py-2 px-2 font-bold">Spieler</th>
+                          <th className="text-center py-2 px-2 font-bold">Team</th>
+                          <th className="text-center py-2 px-2 font-bold">Würfe</th>
+                          <th className="text-center py-2 px-2 font-bold">Tore</th>
+                          <th className="text-center py-2 px-2 font-bold">Quote</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          const trackMap = new Map<number, { name: string; team: string; throws: number; goals: number }>();
+                          for (const ps of data.playerStats) {
+                            trackMap.set(ps.id, { name: ps.name, team: ps.team, throws: 0, goals: 0 });
+                          }
+                          for (const t of data.throws) {
+                            if (trackMap.has(t.track_id)) {
+                              const cur = trackMap.get(t.track_id)!;
+                              cur.throws++;
+                              if (t.is_goal) cur.goals++;
+                            } else {
+                              trackMap.set(t.track_id, {
+                                name: `#${t.track_id}`,
+                                team: t.team,
+                                throws: 1,
+                                goals: t.is_goal ? 1 : 0,
+                              });
+                            }
+                          }
+                          const sorted = [...trackMap.entries()]
+                            .filter(([_, v]) => v.throws > 0)
+                            .sort((a, b) => b[1].throws - a[1].throws);
+                          return sorted.map(([_id, p], i) => (
+                            <motion.tr
+                              key={_id}
+                              className="border-b hover:bg-blue-50 transition-colors"
+                              initial={{ opacity: 0, x: -10 }}
+                              animate={{ opacity: 1, x: 0 }}
+                              transition={{ delay: i * 0.05 }}
+                            >
+                              <td className="py-2 px-2 font-semibold">{p.name}</td>
+                              <td className="text-center py-2 px-2">
+                                <Badge className={p.team === 'A' ? 'bg-red-500' : 'bg-blue-500'}>
+                                  Team {p.team}
+                                </Badge>
+                              </td>
+                              <td className="text-center py-2 px-2">{p.throws}</td>
+                              <td className="text-center py-2 px-2 text-green-600 font-bold">{p.goals}</td>
+                              <td className="text-center py-2 px-2">
+                                <Badge className={p.throws > 0 && p.goals / p.throws >= 0.5 ? 'bg-green-600' : 'bg-orange-500'}>
+                                  {p.throws > 0 ? Math.round(p.goals / p.throws * 100) : 0}%
+                                </Badge>
+                              </td>
+                            </motion.tr>
+                          ));
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </Card>
+            </div>
           </TabsContent>
 
           <TabsContent value="players" className="mt-6">
