@@ -21,6 +21,11 @@ cv = [
     "torch>=2.1,<2.11",
     "ultralytics>=8.1",
     "umap-learn>=0.5",
+    # Floor pins numba (and transitively llvmlite) to a release with cp312
+    # wheels. Without it a fresh resolve — e.g. the Docker build, which doesn't
+    # use uv.lock — backtracks to numba 0.53 / llvmlite 0.36, which only support
+    # Python <3.10 and fail to build from source on 3.12.
+    "numba>=0.60",
 ]
 dev = [
     "pytest>=8.0",

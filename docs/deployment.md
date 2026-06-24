@@ -58,6 +58,23 @@ credentials/
 docker compose up --build
 ```
 
+This runs CPU-only and works on any host — no GPU or nvidia-container-toolkit
+required. `WELS_DEVICE` defaults to `auto`, which detects a CUDA GPU at runtime
+and uses it, falling back to CPU when none is visible.
+
+### With an NVIDIA GPU
+
+If the host has a GPU and [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
+installed, layer the GPU override on top to pass the GPU through:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+```
+
+The same `WELS_DEVICE=auto` then resolves to `cuda` automatically; the override
+also raises the inference quality/throughput defaults (the base file keeps them
+CPU-safe).
+
 On the very first start the backend container will download the three model
 files from Google Drive before accepting requests.  Files that already exist on
 the data volume are skipped, so subsequent restarts are instant.
@@ -73,7 +90,7 @@ All tuneable values live in `docker-compose.yml` under `environment`:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `WELS_DEVICE` | `cpu` | Set to `cuda` on a machine with an NVIDIA GPU + nvidia-container-toolkit |
+| `WELS_DEVICE` | `auto` | `auto` detects a CUDA GPU at runtime, else CPU. Force with `cuda` or `cpu` |
 | `WELS_DEBUG` | `false` | Enables FastAPI debug mode and auto-reload |
 
 The `credentials/` directory is mounted read-only into the backend container.
@@ -102,15 +119,12 @@ docker compose down -v       # stop containers and delete volume (removes all da
   ```
 
 **GPU not detected inside the container**
-: Install [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html),
-  set `WELS_DEVICE: cuda` in `docker-compose.yml`, and add a `deploy` section
-  to the backend service:
-  ```yaml
-  deploy:
-    resources:
-      reservations:
-        devices:
-          - driver: nvidia
-            count: 1
-            capabilities: [gpu]
+: Install [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
+  on the host, then start the stack with the GPU override so the GPU is passed
+  through to the container:
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
   ```
+  `WELS_DEVICE=auto` resolves to `cuda` automatically once the GPU is visible.
+  Verify with `docker compose logs backend` — the ingestion log reports the
+  resolved device on startup.

@@ -17,18 +17,18 @@ services:
       - ./credentials:/app/credentials:ro
     environment:
       WELS_DEBUG: "false"
-      WELS_DEVICE: "cuda"  # set to "cpu" if the host has no NVIDIA GPU + nvidia-container-toolkit
-      WELS_TEAM_WARMUP_FRAMES: "150"  # 150 on GPU; reduce to ~10 for CPU-only machines
-      WELS_FRAME_STRIDE: "2"  # process every Nth frame — 2 ≈ 2x faster, 3 ≈ 3x; frame_id/timestamps stay correct
-      WELS_DETECTION_IMGSZ: "960"  # 640 fast / 960 balanced / 1280 high quality — GPU has headroom
-    # GPU passthrough — requires nvidia-container-toolkit on the host.
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+      # "auto" detects a CUDA GPU inside the container at runtime and uses it,
+      # otherwise falls back to CPU. No manual switch needed. This base file
+      # carries CPU-safe performance defaults so `docker compose up` works on
+      # any host; the GPU override below raises them where a GPU is present.
+      WELS_DEVICE: "auto"
+      WELS_TEAM_WARMUP_FRAMES: "30"  # frames before fitting the team classifier (CPU-friendly)
+      WELS_FRAME_STRIDE: "3"  # process every Nth frame — 3 ≈ 3x faster; frame_id/timestamps stay correct
+      WELS_DETECTION_IMGSZ: "640"  # 640 fast / 960 balanced / 1280 high quality
+    # NOTE: GPU passthrough is intentionally NOT declared here — a hard `nvidia`
+    # device reservation makes `docker compose up` fail on hosts without the
+    # nvidia-container-toolkit. To use a GPU, layer the override file on top:
+    #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up
     restart: unless-stopped
 
   # ── Frontend (React, served by nginx) ────────────────────────────────────

@@ -52,6 +52,7 @@ def main() -> None:
     from ml.config import MLSettings
     from ml.data.features import open_readonly
     from ml.data.formation_features import load_formation_samples
+    from ml.device import resolve_device
     from ml.training.contrastive_formation import train_formation_encoder
 
     settings = MLSettings()
@@ -82,11 +83,7 @@ def main() -> None:
 
     logger.info("Loaded %d formation samples", len(samples))
 
-    device = (
-        settings.device
-        if settings.device != "cuda"
-        else ("cuda" if __import__("torch").cuda.is_available() else "cpu")
-    )
+    device = str(resolve_device(settings.device))
 
     train_formation_encoder(
         samples=samples,

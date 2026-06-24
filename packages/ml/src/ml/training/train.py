@@ -18,6 +18,7 @@ from torch.utils.data import DataLoader, random_split
 
 from ml.config import MLSettings
 from ml.data.dataset import ActionDataset
+from ml.device import resolve_device
 from ml.models.action import ActionPredictor
 from ml.training.evaluate import evaluate
 
@@ -34,7 +35,7 @@ def _collate(batch):  # type: ignore[no-untyped-def]
 
 
 def train(settings: MLSettings) -> None:
-    device = torch.device(settings.device if torch.cuda.is_available() else "cpu")
+    device = resolve_device(settings.device)
     logger.info("Training on %s", device)
 
     dataset = ActionDataset(
