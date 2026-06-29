@@ -4,6 +4,7 @@ import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pe
 import { Button } from './ui/button';
 import logoImg from '../../imports/Logo.png';
 import { fetchMatches, fetchMatchStats, fetchLatestScore, fetchGoals, patchMatch, deleteMatch, GoalEvent, MatchMeta, MatchStatus } from './api';
+import { ModelQualityDialog } from './ModelQualityDialog';
 
 
 interface DashboardProps {
@@ -406,14 +407,17 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
               <p className="text-gray-600">Handball Video Intelligence Platform</p>
             </div>
           </div>
-          <Button
-            onClick={onNewUpload}
-            className="bg-gradient-to-r from-blue-900 to-sky-600 hover:from-blue-800 hover:to-sky-500 shadow-lg hover:shadow-xl transition-all"
-            size="lg"
-          >
-            <Upload className="w-5 h-5 mr-2" />
-            Neues Video hochladen
-          </Button>
+          <div className="flex items-center gap-3">
+            <ModelQualityDialog />
+            <Button
+              onClick={onNewUpload}
+              className="bg-gradient-to-r from-blue-900 to-sky-600 hover:from-blue-800 hover:to-sky-500 shadow-lg hover:shadow-xl transition-all"
+              size="lg"
+            >
+              <Upload className="w-5 h-5 mr-2" />
+              Neues Video hochladen
+            </Button>
+          </div>
         </div>
       </motion.div>
 
@@ -646,19 +650,14 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
 
                 {match.status === 'done' && (
                   <>
-                    <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-gray-100">
-                      <div className="text-center">
-                        <p className="text-xs text-gray-500">Spieler</p>
-                        <p className="text-sm font-semibold text-gray-900">{match.playersDetected}</p>
-                      </div>
-                      <div className="text-center">
-                        <p className="text-xs text-gray-500">Würfe</p>
-                        <p className="text-sm font-semibold text-gray-900">{match.totalShots}</p>
-                      </div>
-                      <div className="text-center">
-                        <p className="text-xs text-gray-500">Quote</p>
-                        <p className="text-sm font-semibold text-green-600">{match.successRate}%</p>
-                      </div>
+                    <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between">
+                      <span className="text-xs text-gray-500">Erkannte Spieler-Tracks</span>
+                      <span
+                        className="text-sm font-semibold text-gray-900"
+                        title="Verfolgte Tracking-Segmente – durch Kameraschnitte und Verdeckungen meist mehr als die Anzahl realer Spieler."
+                      >
+                        {match.playersDetected}
+                      </span>
                     </div>
 
                     <div className="mt-4 flex items-center justify-center text-sm text-sky-600 group-hover:text-sky-700 font-medium">
