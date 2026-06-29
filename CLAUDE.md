@@ -193,7 +193,7 @@ uv run wels-plays <match_id>
 - `analysis/plays.py` (Spielzugerkennung) is pure — design rationale and thresholds in `analysis/DESIGN.md`.
 - `analysis/formation.py` and `analysis/possession.py` are pure functions — no DB, no GPU. Test them without any setup.
 - `storage/schema.py` defines the ML output tables. `connect()` requires the DB to already exist (run `wels-ingest` first).
-- Use `WELS_DEVICE=cpu` on machines without a GPU.
+- Device selection is automatic: `WELS_DEVICE` defaults to `auto` (resolves to CUDA if a GPU is available, else CPU) across ingestion and ml. Each package resolves it through its own `device.py` (`resolve_device`). Force a device with `WELS_DEVICE=cuda` or `WELS_DEVICE=cpu`.
 - After training a new checkpoint, run `wels-score` to refresh pre-computed predictions in DuckDB.
 
 ### Adding a dependency
@@ -214,7 +214,7 @@ Or use the `/add-dep` skill.
 ### Configuration
 Python packages use `pydantic-settings` with `WELS_` prefix:
 ```bash
-export WELS_DEVICE=cuda
+export WELS_DEVICE=auto   # auto (default) | cuda | cpu — auto detects a GPU, else CPU
 export WELS_DUCKDB_PATH=data/output/duckdb/matches.duckdb
 ```
 

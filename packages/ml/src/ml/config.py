@@ -28,8 +28,10 @@ class MLSettings(BaseSettings):
     batch_size: int = 32
     val_split: float = 0.2
 
-    # Inference device
-    device: str = "cuda"
+    # Inference device. "auto" detects a CUDA GPU at runtime and uses it,
+    # otherwise falls back to CPU — no manual configuration needed. Force a
+    # device with "cuda" or "cpu".
+    device: str = "auto"
 
 
 settings = MLSettings()

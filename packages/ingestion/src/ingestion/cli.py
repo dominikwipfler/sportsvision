@@ -31,7 +31,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("video", type=Path, help="Path to the match video file")
     p.add_argument("match_id", help="Unique match identifier (e.g. 2026-04-13_wels_vs_linz)")
-    p.add_argument("--device", default=None, help="Inference device: 'cuda' or 'cpu'")
+    p.add_argument(
+        "--device",
+        default=None,
+        help="Inference device: 'auto' (default, detects GPU), 'cuda', or 'cpu'",
+    )
     p.add_argument("--calibration", type=Path, default=None, help="Court calibration JSON file")
     p.add_argument("--db", type=Path, default=None, help="Override DuckDB path")
     p.add_argument(
@@ -101,9 +105,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.stride:
         overrides["frame_stride"] = args.stride
 
+    # device resolution ("auto"/"cuda"/"cpu" → concrete) happens inside the
+    # orchestrator, so both the CLI flag and WELS_DEVICE are honoured uniformly.
     settings = IngestionSettings(**overrides)  # type: ignore[arg-type]
-    if args.device is None:
-        settings = _with_available_default_device(settings)
     orchestrator = IngestionOrchestrator(settings)
 
     try:
@@ -111,23 +115,6 @@ def main(argv: list[str] | None = None) -> None:
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
-
-
-def _with_available_default_device(settings: IngestionSettings) -> IngestionSettings:
-    if settings.device != "cuda":
-        return settings
-
-    try:
-        import torch
-    except ImportError:
-        logger.warning("Torch is not installed; falling back from CUDA to CPU")
-        return settings.model_copy(update={"device": "cpu", "half": False})
-
-    if torch.cuda.is_available():
-        return settings
-
-    logger.warning("CUDA is not available; falling back to CPU")
-    return settings.model_copy(update={"device": "cpu", "half": False})
 
 
 if __name__ == "__main__":

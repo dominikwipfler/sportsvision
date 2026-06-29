@@ -47,7 +47,7 @@ wels-monorepo/
 |-------------|-------|
 | [uv](https://docs.astral.sh/uv/) | Manages Python venvs and installs Python 3.12 automatically. |
 | Node + pnpm | Installed automatically by moon's toolchain — see `.moon/toolchain.yml`. |
-| NVIDIA GPU (CUDA 12.1+) | Required for video ingestion and ML training. CPU fallback available but slow. |
+| NVIDIA GPU (CUDA 12.1+) | Optional but recommended for video ingestion and ML training. Auto-detected (`WELS_DEVICE=auto`); CPU is used automatically when no GPU is present, but is much slower. |
 
 No system Python is required — uv downloads and manages its own CPython builds.
 
@@ -111,8 +111,13 @@ No local Python/Node setup needed — just Docker and a Google account with acce
 **Start the platform**
 
 ```bash
-docker compose up --build
+docker compose up --build                                            # CPU (works on any host)
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build  # NVIDIA GPU
 ```
+
+`WELS_DEVICE` defaults to `auto` — it detects a CUDA GPU at runtime and uses it,
+otherwise falls back to CPU. The plain `docker compose up` needs no GPU or
+nvidia-container-toolkit; use the GPU override only when a GPU is present.
 
 | Service | URL |
 |---------|-----|

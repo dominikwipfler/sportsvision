@@ -14,13 +14,14 @@ from ml.config import MLSettings
 from ml.data.dataset import ACTION_CLASSES
 from ml.data.features import load_frame_window, open_readonly
 from ml.data.graphs import frame_to_graph
+from ml.device import resolve_device
 from ml.models.action import ActionPredictor
 
 
 class ActionInference:
     def __init__(self, checkpoint_path: Path, settings: MLSettings | None = None) -> None:
         self._settings = settings or MLSettings()
-        self._device = torch.device(self._settings.device if torch.cuda.is_available() else "cpu")
+        self._device = resolve_device(self._settings.device)
         self._model = ActionPredictor(
             node_features=self._settings.node_features,
             hidden_dim=self._settings.hidden_dim,

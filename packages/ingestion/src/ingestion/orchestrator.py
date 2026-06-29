@@ -29,6 +29,7 @@ import numpy as np
 from ingestion import goal_detector as _goal_detector_mod
 from ingestion import scoreboard_ocr as _scoreboard_mod
 from ingestion.config import IngestionSettings
+from ingestion.device import resolve_device
 from ingestion.pipeline import ball as _ball_mod
 from ingestion.pipeline import court as _court_mod
 from ingestion.pipeline import detection as _det_mod
@@ -53,6 +54,12 @@ logger = logging.getLogger(__name__)
 
 class IngestionOrchestrator:
     def __init__(self, settings: IngestionSettings) -> None:
+        # Resolve "auto"/"cuda"/"cpu" to a concrete device once, here, so every
+        # pipeline stage receives a usable device regardless of how the
+        # orchestrator was constructed (CLI flag, env var, or default).
+        resolved = resolve_device(settings.device)
+        if resolved != settings.device:
+            settings = settings.model_copy(update={"device": resolved})
         self._settings = settings
 
         self._person_detector: PersonDetector | None = None

@@ -42,10 +42,12 @@ class IngestionSettings(BaseSettings):
     # (ultralytics predict default).
     ball_imgsz: int = 1280
     # half: FP16 inference — ~1.5-2x faster on RTX 30xx/40xx, no quality loss.
-    # Automatically disabled when device="cpu" (CPU doesn't support FP16 YOLO).
+    # Automatically disabled when the resolved device is "cpu" (no FP16 YOLO on CPU).
     half: bool = True
 
-    device: str = "cuda"  # set to "cpu" on machines without a GPU
+    # "auto" detects a CUDA GPU at runtime and uses it, otherwise falls back to
+    # CPU — no manual configuration needed. Force a device with "cuda" or "cpu".
+    device: str = "auto"
 
     # Storage — absolute paths anchored to repo root
     duckdb_path: Path = _REPO_ROOT / "data/output/duckdb/matches.duckdb"
