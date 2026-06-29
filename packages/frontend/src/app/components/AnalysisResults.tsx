@@ -1,10 +1,11 @@
-import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X, ChevronDown, ChevronUp, ArrowLeft } from 'lucide-react';
+import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X, ChevronDown, ChevronUp, ArrowLeft, Crosshair } from 'lucide-react';
 import { Card } from './ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
+import { Slider } from './ui/slider';
 import { motion } from 'motion/react';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchTeamPhases, TeamPhase } from './api';
+import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchTeamPhases, TeamPhase, fetchHeatmapPoints, TrackInfo } from './api';
 import { ScoreboardCard } from './ScoreboardCard';
 
 const COURT_X = 40;
@@ -230,6 +231,16 @@ function EditableFieldDark({
   );
 }
 
+interface Throw {
+  frame_id: number;
+  track_id: number;
+  team: string;
+  court_x: number;
+  court_y: number;
+  is_goal: boolean;
+  throw_type: string;
+}
+
 interface AnalysisData {
   duration: number;
   playersDetected: number;
@@ -268,6 +279,7 @@ interface AnalysisData {
     distance: number;
     team: 'A' | 'B';
   }>;
+  throws: Throw[];
   events: Array<{
     time: string;
     type: string;
@@ -299,6 +311,128 @@ function formatSceneTime(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = Math.floor(seconds % 60);
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+}
+
+function PhaseTimeline({
+  phases,
+  selectedPhaseId,
+  onSelectPhase,
+  teamAName,
+  teamBName,
+}: {
+  phases: TeamPhase[];
+  selectedPhaseId: number | null;
+  onSelectPhase: (phaseId: number | null) => void;
+  teamAName: string;
+  teamBName: string;
+}) {
+  if (phases.length === 0) return null;
+
+  const totalStart = phases.reduce((min, p) => Math.min(min, p.start_time_s), Infinity);
+  const totalEnd = phases.reduce((max, p) => Math.max(max, p.end_time_s), 0);
+  const totalDuration = totalEnd - totalStart || 1;
+
+  return (
+    <div className="w-full">
+      <div className="relative h-9 bg-slate-100 rounded-lg overflow-hidden">
+        <div
+          className="absolute inset-0 cursor-pointer"
+          onClick={() => onSelectPhase(null)}
+        />
+        {phases.map((ph, i) => {
+          const left = ((ph.start_time_s - totalStart) / totalDuration) * 100;
+          const width = ((ph.end_time_s - ph.start_time_s) / totalDuration) * 100;
+          const isActive = selectedPhaseId === ph.phase_id;
+          const isOffenseA = ph.offense_team === 'A';
+
+          return (
+            <div
+              key={ph.phase_id}
+              onClick={e => { e.stopPropagation(); onSelectPhase(isActive ? null : ph.phase_id); }}
+              className={`absolute top-0.5 bottom-0.5 rounded cursor-pointer transition-all ${
+                isOffenseA ? 'bg-red-500' : 'bg-blue-500'
+              } ${
+                isActive
+                  ? 'opacity-100 ring-2 ring-yellow-400 z-10 shadow-md'
+                  : 'opacity-50 hover:opacity-85'
+              }`}
+              style={{ left: `${left}%`, width: `${Math.max(width, 0.8)}%` }}
+              title={`Phase ${i + 1}: ${isOffenseA ? teamAName : teamBName} Angriff (${formatSceneTime(ph.start_time_s)} – ${formatSceneTime(ph.end_time_s)})`}
+            >
+              {width > 5 && (
+                <span className="text-[10px] text-white font-semibold px-1.5 leading-8 block truncate">
+                  P{i + 1}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex justify-between text-xs text-slate-500 mt-1">
+        <span>{formatSceneTime(totalStart)}</span>
+        <div className="flex gap-3">
+          <span className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full bg-red-500 inline-block" />
+            {teamAName} Angriff
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />
+            {teamBName} Angriff
+          </span>
+        </div>
+        <span>{formatSceneTime(totalEnd)}</span>
+      </div>
+    </div>
+  );
+}
+
+function PhaseVideoPlayer({ matchId, phase, teamLabel }: { matchId: string; phase: TeamPhase; teamLabel: string }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const src = `${BACKEND_URL}/api/v1/matches/${matchId}/video`;
+
+  const seekToStart = () => {
+    if (videoRef.current) {
+      videoRef.current.currentTime = phase.start_time_s;
+    }
+  };
+
+  const onTimeUpdate = () => {
+    const vid = videoRef.current;
+    if (vid && !vid.paused && vid.currentTime >= phase.end_time_s) {
+      vid.pause();
+      vid.currentTime = phase.start_time_s;
+    }
+  };
+
+  const onPlay = () => {
+    const vid = videoRef.current;
+    if (vid && vid.currentTime >= phase.end_time_s) {
+      vid.currentTime = phase.start_time_s;
+    }
+  };
+
+  return (
+    <Card className="overflow-hidden border-2 border-sky-200">
+      <div className="bg-gradient-to-r from-sky-600 to-sky-700 px-4 py-2 text-white text-sm font-medium flex items-center gap-2">
+        <Video className="w-4 h-4" />
+        {teamLabel} ({formatSceneTime(phase.start_time_s)} – {formatSceneTime(phase.end_time_s)})
+      </div>
+      <div className="bg-black">
+        <video
+          ref={videoRef}
+          src={src}
+          controls
+          preload="metadata"
+          className="w-full max-h-96"
+          onLoadedMetadata={seekToStart}
+          onTimeUpdate={onTimeUpdate}
+          onPlay={onPlay}
+        >
+          Ihr Browser unterstützt das Video-Element nicht.
+        </video>
+      </div>
+    </Card>
+  );
 }
 
 function ScenePlayer({ matchId, scene }: { matchId: string; scene: FormationScene }) {
@@ -586,9 +720,10 @@ function OutputVideoTab({
               <span className="px-3 py-1 rounded-full text-sm font-semibold bg-black/60 text-white shadow">
                 Umschaltspiel
               </span>
-            )}
-          </div>
-        )}
+                )}
+                </div>
+                )}
+
         <video
           controls
           className="w-full h-full"
@@ -623,9 +758,19 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   const [teamBName, setTeamBName] = useState(data.teamBName || 'Team B');
   const [heatmapMode, setHeatmapMode] = useState<'density' | 'tiles'>('density');
   const [showUnassignedInHeatmap, setShowUnassignedInHeatmap] = useState(false);
+  const [perspective, setPerspective] = useState<'offense' | 'defense' | 'both'>('both');
+  const [windowRange, setWindowRange] = useState<[number, number] | null>(null);
   const displayTeamAName = teamAName.trim() || 'Team A';
   const displayTeamBName = teamBName.trim() || 'Team B';
   const [selectedFormation, setSelectedFormation] = useState<{ team: string; formation: string } | null>(null);
+  const [selectedPhaseId, setSelectedPhaseId] = useState<number | null>(null);
+  const [teamPhases, setTeamPhases] = useState<TeamPhase[]>([]);
+  const [heatmapPoints, setHeatmapPoints] = useState<Array<{ x: number; y: number; team: string }> | null>(null);
+  const [heatmapLoading, setHeatmapLoading] = useState(false);
+  const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([]);
+  const [availableTrackIds, setAvailableTrackIds] = useState<TrackInfo[]>([]);
+  const [hoveredThrow, setHoveredThrow] = useState<Throw | null>(null);
+  const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
 
   useEffect(() => {
     if (!matchId) return;
@@ -634,6 +779,68 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     fetchFormationSummary(matchId).then(d => { if (!cancelled && d) setFormationSummary(d); }).catch(() => {});
     return () => { cancelled = true; };
   }, [matchId]);
+
+  useEffect(() => {
+    if (!matchId) return;
+    fetchTeamPhases(matchId).then(setTeamPhases).catch(() => {});
+  }, [matchId]);
+
+  // Initialize window range when phase selection changes
+  useEffect(() => {
+    if (selectedPhaseId !== null) {
+      const ph = teamPhases.find(p => p.phase_id === selectedPhaseId);
+      if (ph) setWindowRange([ph.start_time_s, ph.end_time_s]);
+    } else {
+      setWindowRange(null);
+    }
+  }, [selectedPhaseId, teamPhases]);
+
+  // Unified heatmap fetch — fires on every filter change except slider debounce
+  useEffect(() => {
+    if (!matchId) {
+      setHeatmapPoints(null);
+      setAvailableTrackIds([]);
+      return;
+    }
+    let cancelled = false;
+    setHeatmapLoading(true);
+
+    fetchHeatmapPoints(matchId, {
+      phaseId: selectedPhaseId ?? undefined,
+      trackIds: selectedTrackIds.length ? selectedTrackIds : undefined,
+      perspective,
+    }).then(d => {
+      if (!cancelled && d) {
+        setHeatmapPoints(d.heatmap_points);
+        setAvailableTrackIds(d.available_track_ids);
+      }
+      if (!cancelled) setHeatmapLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [matchId, selectedPhaseId, selectedTrackIds, perspective]);
+
+  // Debounced time window: re-fetch when slider range changes
+  useEffect(() => {
+    if (!matchId || windowRange === null) return;
+
+    const [winStart, winEnd] = windowRange;
+    if (winEnd <= winStart) return;
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchHeatmapPoints(matchId, {
+        phaseId: selectedPhaseId ?? undefined,
+        trackIds: selectedTrackIds.length ? selectedTrackIds : undefined,
+        perspective,
+        windowStartS: winStart,
+        windowEndS: winEnd,
+      }).then(d => {
+        if (!cancelled && d) setHeatmapPoints(d.heatmap_points);
+      });
+    }, 200);
+
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [windowRange, selectedPhaseId, matchId, realStats?.duration_seconds]);
 
   const saveName = (val: string) => {
     setDisplayName(val);
@@ -731,11 +938,12 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   );
 
   const densityCloudPoints = useMemo(() => {
-    const realPoints = realStats?.heatmap_points ?? [];
-    if (realPoints.length) {
+    const hasFilter = selectedTrackIds.length > 0 || perspective !== 'both' || windowRange !== null;
+    const sourcePoints = heatmapLoading ? [] : (heatmapPoints ?? (hasFilter ? [] : realStats?.heatmap_points ?? []));
+    if (sourcePoints.length) {
       const maxPoints = 3500;
-      const stride = Math.max(1, Math.ceil(realPoints.length / maxPoints));
-      const sampled = realPoints.filter((_, idx) => idx % stride === 0);
+      const stride = Math.max(1, Math.ceil(sourcePoints.length / maxPoints));
+      const sampled = sourcePoints.filter((_, idx) => idx % stride === 0);
       return sampled.flatMap((point, idx) => {
         const clampedX = Math.max(0, Math.min(40, point.x));
         const clampedY = Math.max(0, Math.min(20, point.y));
@@ -760,6 +968,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
         }));
       });
     }
+
+    if (hasFilter) return [];
 
     const fallbackSeeds = [
       ...(heatmapLeft ?? []).map(zone => {
@@ -800,6 +1010,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
       }));
     });
   }, [
+    heatmapPoints,
+    heatmapLoading,
     realStats,
     showUnassignedInHeatmap,
     heatmapLeft,
@@ -1488,7 +1700,19 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
             </Card>
           </TabsContent>
 
-          <TabsContent value="shots" className="mt-6">
+          <TabsContent value="shots" className="mt-6 space-y-6">
+            {/* Work-in-Progress Hinweis */}
+            <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 flex items-center gap-3 shadow-sm">
+              <span className="text-amber-600 text-xl">⚙️</span>
+              <div>
+                <p className="font-semibold text-amber-800">Work in Progress</p>
+                <p className="text-sm text-amber-700">
+                  Dieser Tab zeigt aktuell synthetische Beispieldaten aus einer CSV.
+                  Die finale Implementierung wird die Daten aus der DuckDB-Datenbank laden.
+                </p>
+              </div>
+            </div>
+
             <Card className="shadow-xl border-2 border-blue-200">
               <div className="p-8">
                 <h3 className="text-2xl font-bold mb-6 flex items-center gap-2">
@@ -1578,6 +1802,206 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                 </div>
               </div>
             </Card>
+
+            {/* Wurf-Karte: mini SVG court with throw positions + tooltip */}
+            <Card className="shadow-xl border-2 border-blue-200">
+              <div className="p-8">
+                <h3 className="text-2xl font-bold mb-6 flex items-center gap-2">
+                  <Crosshair className="w-6 h-6 text-blue-600" />
+                  Wurf-Positionen auf dem Feld
+                </h3>
+                <div className="flex justify-center relative">
+                  <svg viewBox="0 0 1000 500" className="w-full max-w-2xl" style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.1))' }}>
+                    {/* Court surface */}
+                    <rect x="40" y="40" width="920" height="420" fill="#e8f5e9" stroke="#2e7d32" strokeWidth="3" rx="4" />
+                    {/* Center line */}
+                    <line x1="500" y1="40" x2="500" y2="460" stroke="#2e7d32" strokeWidth="2" strokeDasharray="8,4" />
+                    {/* Center circle */}
+                    <circle cx="500" cy="250" r="60" fill="none" stroke="#2e7d32" strokeWidth="2" />
+                    {/* Left goal (6m arc) */}
+                    <path d="M 40 160 A 60 60 0 0 1 40 340" fill="none" stroke="#2e7d32" strokeWidth="2" />
+                    {/* Left goal (9m dashed) */}
+                    <path d="M 40 110 A 90 90 0 0 1 40 390" fill="none" stroke="#2e7d32" strokeWidth="2" strokeDasharray="6,4" />
+                    {/* Right goal (6m arc) */}
+                    <path d="M 960 160 A 60 60 0 0 0 960 340" fill="none" stroke="#2e7d32" strokeWidth="2" />
+                    {/* Right goal (9m dashed) */}
+                    <path d="M 960 110 A 90 90 0 0 0 960 390" fill="none" stroke="#2e7d32" strokeWidth="2" strokeDasharray="6,4" />
+                    {/* Goals */}
+                    <rect x="20" y="210" width="20" height="80" fill="#1565c0" rx="2" />
+                    <rect x="960" y="210" width="20" height="80" fill="#1565c0" rx="2" />
+
+                    {/* Throw positions */}
+                    {data.throws.map((t, i) => {
+                      const svgX = 40 + (t.court_x / 40) * 920;
+                      const svgY = 40 + (t.court_y / 20) * 420;
+                      const isGoal = t.is_goal;
+                      return (
+                        <g key={i}>
+                          <circle
+                            cx={svgX} cy={svgY} r="14"
+                            fill={isGoal ? '#16a34a' : '#dc2626'}
+                            stroke="#fff" strokeWidth="3"
+                            opacity={hoveredThrow === t ? "1" : "0.85"}
+                            style={{ cursor: 'pointer', transition: 'opacity 0.15s' }}
+                            onMouseMove={(e) => {
+                              const rect = (e.currentTarget.closest('svg') as SVGSVGElement).getBoundingClientRect();
+                              setTooltipPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                              setHoveredThrow(t);
+                            }}
+                            onMouseLeave={() => setHoveredThrow(null)}
+                          />
+                        </g>
+                      );
+                    })}
+
+                    {/* Legend */}
+                    <g transform="translate(760, 16)">
+                      <circle cx="0" cy="0" r="8" fill="#16a34a" stroke="#fff" strokeWidth="2" />
+                      <text x="14" y="4" fontSize="13" fill="#374151">Tor</text>
+                      <circle cx="80" cy="0" r="8" fill="#dc2626" stroke="#fff" strokeWidth="2" />
+                      <text x="94" y="4" fontSize="13" fill="#374151">Fehlwurf</text>
+                    </g>
+                  </svg>
+
+                  {/* Floating tooltip */}
+                  {hoveredThrow && (
+                    <div
+                      className="absolute pointer-events-none bg-gray-900 text-white text-sm rounded-lg px-4 py-3 shadow-xl z-10"
+                      style={{
+                        left: tooltipPos.x + 16,
+                        top: tooltipPos.y - 10,
+                        minWidth: 180,
+                      }}
+                    >
+                      <div className="flex items-center gap-2 mb-1.5">
+                        <span className={`w-2.5 h-2.5 rounded-full ${hoveredThrow.is_goal ? 'bg-green-400' : 'bg-red-400'}`} />
+                        <span className="font-bold">{hoveredThrow.is_goal ? 'Tor' : 'Fehlwurf'}</span>
+                      </div>
+                      <div className="space-y-0.5 text-gray-300 text-xs">
+                        <div>Spieler: <span className="text-white font-medium">#{hoveredThrow.track_id}</span></div>
+                        <div>Team: <span className="text-white font-medium">Team {hoveredThrow.team}</span></div>
+                        <div>Wurfart: <span className="text-white font-medium">{hoveredThrow.throw_type}</span></div>
+                        <div>Position: <span className="text-white font-medium">({hoveredThrow.court_x.toFixed(1)}, {hoveredThrow.court_y.toFixed(1)})</span></div>
+                        <div>Frame: <span className="text-white font-medium">#{hoveredThrow.frame_id}</span></div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </Card>
+
+            {/* Wurf-Typen + Spieler-Aufteilung */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <Card className="shadow-xl border-2 border-blue-200">
+                <div className="p-8">
+                  <h4 className="text-xl font-bold mb-4 flex items-center gap-2">
+                    <BarChart3 className="w-5 h-5 text-blue-600" />
+                    Wurfarten
+                  </h4>
+                  <div className="space-y-3">
+                    {(() => {
+                      const typeCount = new Map<string, { total: number; goals: number }>();
+                      for (const t of data.throws) {
+                        const cur = typeCount.get(t.throw_type) || { total: 0, goals: 0 };
+                        cur.total++;
+                        if (t.is_goal) cur.goals++;
+                        typeCount.set(t.throw_type, cur);
+                      }
+                      const sorted = [...typeCount.entries()].sort((a, b) => b[1].total - a[1].total);
+                      const maxTotal = sorted[0]?.[1].total || 1;
+                      return sorted.map(([type, stats]) => (
+                        <div key={type}>
+                          <div className="flex justify-between text-sm mb-1">
+                            <span className="font-medium text-gray-700">{type}</span>
+                            <span className="text-gray-500">{stats.goals}/{stats.total} ({stats.total > 0 ? Math.round(stats.goals / stats.total * 100) : 0}%)</span>
+                          </div>
+                          <div className="flex gap-0.5 h-5 rounded-full overflow-hidden">
+                            <div
+                              className="bg-green-500 transition-all"
+                              style={{ width: `${(stats.goals / maxTotal) * 100}%` }}
+                            />
+                            <div
+                              className="bg-red-400 transition-all"
+                              style={{ width: `${((stats.total - stats.goals) / maxTotal) * 100}%` }}
+                            />
+                          </div>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                </div>
+              </Card>
+
+              <Card className="shadow-xl border-2 border-blue-200">
+                <div className="p-8">
+                  <h4 className="text-xl font-bold mb-4 flex items-center gap-2">
+                    <Users className="w-5 h-5 text-blue-600" />
+                    Würfe pro Spieler
+                  </h4>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b-2 border-blue-200 bg-blue-50">
+                          <th className="text-left py-2 px-2 font-bold">Spieler</th>
+                          <th className="text-center py-2 px-2 font-bold">Team</th>
+                          <th className="text-center py-2 px-2 font-bold">Würfe</th>
+                          <th className="text-center py-2 px-2 font-bold">Tore</th>
+                          <th className="text-center py-2 px-2 font-bold">Quote</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          const trackMap = new Map<number, { name: string; team: string; throws: number; goals: number }>();
+                          for (const ps of data.playerStats) {
+                            trackMap.set(ps.id, { name: ps.name, team: ps.team, throws: 0, goals: 0 });
+                          }
+                          for (const t of data.throws) {
+                            if (trackMap.has(t.track_id)) {
+                              const cur = trackMap.get(t.track_id)!;
+                              cur.throws++;
+                              if (t.is_goal) cur.goals++;
+                            } else {
+                              trackMap.set(t.track_id, {
+                                name: `#${t.track_id}`,
+                                team: t.team,
+                                throws: 1,
+                                goals: t.is_goal ? 1 : 0,
+                              });
+                            }
+                          }
+                          const sorted = [...trackMap.entries()]
+                            .filter(([_, v]) => v.throws > 0)
+                            .sort((a, b) => b[1].throws - a[1].throws);
+                          return sorted.map(([_id, p], i) => (
+                            <motion.tr
+                              key={_id}
+                              className="border-b hover:bg-blue-50 transition-colors"
+                              initial={{ opacity: 0, x: -10 }}
+                              animate={{ opacity: 1, x: 0 }}
+                              transition={{ delay: i * 0.05 }}
+                            >
+                              <td className="py-2 px-2 font-semibold">{p.name}</td>
+                              <td className="text-center py-2 px-2">
+                                <Badge className={p.team === 'A' ? 'bg-red-500' : 'bg-blue-500'}>
+                                  Team {p.team}
+                                </Badge>
+                              </td>
+                              <td className="text-center py-2 px-2">{p.throws}</td>
+                              <td className="text-center py-2 px-2 text-green-600 font-bold">{p.goals}</td>
+                              <td className="text-center py-2 px-2">
+                                <Badge className={p.throws > 0 && p.goals / p.throws >= 0.5 ? 'bg-green-600' : 'bg-orange-500'}>
+                                  {p.throws > 0 ? Math.round(p.goals / p.throws * 100) : 0}%
+                                </Badge>
+                              </td>
+                            </motion.tr>
+                          ));
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </Card>
+            </div>
           </TabsContent>
 
           <TabsContent value="players" className="mt-6">
@@ -1695,16 +2119,232 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                     </button>
                   </div>
 
-                  <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
-                      checked={showUnassignedInHeatmap}
-                      onChange={e => setShowUnassignedInHeatmap(e.target.checked)}
-                    />
-                    Nicht zugeordnete Spieler als 3. Segment anzeigen
-                  </label>
+                  <div className="flex items-center gap-3">
+                    {teamPhases.length > 0 && (
+                      <select
+                        className="text-sm rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-700 shadow-sm focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
+                        value={selectedPhaseId ?? ''}
+                        onChange={e => {
+                          const val = e.target.value;
+                          setSelectedPhaseId(val ? Number(val) : null);
+                        }}
+                      >
+                        <option value="">Gesamtübersicht</option>
+                        {teamPhases.map((ph, i) => {
+                          const label = `Phase #${i + 1}: ${ph.offense_team === 'A' ? displayTeamAName : displayTeamBName} Angriff (${formatSceneTime(ph.start_time_s)} – ${formatSceneTime(ph.end_time_s)})`;
+                          return (
+                            <option key={ph.phase_id} value={ph.phase_id}>
+                              {label}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    )}
+
+                  </div>
                 </div>
+
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-slate-500 font-medium">Perspektive:</span>
+                  <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 shadow-sm">
+                    {(['offense', 'defense', 'both'] as const).map(p => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setPerspective(p)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                          perspective === p
+                            ? 'bg-sky-600 text-white shadow'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {p === 'offense' ? 'Angriff' : p === 'defense' ? 'Abwehr' : 'Beide'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {teamPhases.length > 1 && (
+                  <PhaseTimeline
+                    phases={teamPhases}
+                    selectedPhaseId={selectedPhaseId}
+                    onSelectPhase={setSelectedPhaseId}
+                    teamAName={displayTeamAName}
+                    teamBName={displayTeamBName}
+                  />
+                )}
+
+                {availableTrackIds.length > 0 && (
+                  (() => {
+                    const byTeam = { A: availableTrackIds.filter(t => t.team === 'A'), B: availableTrackIds.filter(t => t.team === 'B'), U: availableTrackIds.filter(t => t.team === 'U') };
+                    const teamACount = byTeam.A.length;
+                    const teamBCount = byTeam.B.length;
+                    const teamUCount = byTeam.U.length;
+                    const teamASelected = selectedTrackIds.filter(id => byTeam.A.some(t => t.track_id === id)).length;
+                    const teamBSelected = selectedTrackIds.filter(id => byTeam.B.some(t => t.track_id === id)).length;
+                    const teamUSelected = selectedTrackIds.filter(id => byTeam.U.some(t => t.track_id === id)).length;
+                    return (
+                      <Card className="border border-slate-200">
+                        <div className="p-3">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-sm font-semibold text-slate-700">
+                              Spieler filtern
+                            </span>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedTrackIds(availableTrackIds.map(t => t.track_id))}
+                                className="text-xs px-2 py-1 rounded bg-sky-600 text-white hover:bg-sky-700 transition"
+                              >
+                                Alle
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedTrackIds([])}
+                                className="text-xs px-2 py-1 rounded bg-slate-300 text-slate-700 hover:bg-slate-400 transition"
+                              >
+                                Keine
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            {teamACount > 0 && (
+                              <div className="border border-red-200 rounded-lg p-2 bg-red-50/50">
+                                <div className="flex items-center justify-between mb-1.5">
+                                  <span className="text-xs font-bold text-red-700">{displayTeamAName}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const allA = byTeam.A.map(t => t.track_id);
+                                      const allSelected = allA.every(id => selectedTrackIds.includes(id));
+                                      setSelectedTrackIds(prev =>
+                                        allSelected ? prev.filter(id => !allA.includes(id)) : [...new Set([...prev, ...allA])]
+                                      );
+                                    }}
+                                    className="text-[11px] text-red-600 underline hover:text-red-800"
+                                  >
+                                    {teamASelected === teamACount ? 'alle abwählen' : 'alle wählen'}
+                                  </button>
+                                </div>
+                                <div className="flex flex-col gap-1 max-h-40 overflow-y-auto">
+                                  {byTeam.A.map(t => {
+                                    const checked = selectedTrackIds.includes(t.track_id);
+                                    return (
+                                      <label key={t.track_id} className="flex items-start gap-1.5 text-xs text-slate-700 cursor-pointer hover:bg-red-100/50 rounded px-1 py-0.5">
+                                        <input
+                                          type="checkbox"
+                                          className="mt-0.5 h-3.5 w-3.5 rounded border-red-300 text-red-600 focus:ring-red-500 shrink-0"
+                                          checked={checked}
+                                          onChange={() => setSelectedTrackIds(prev =>
+                                            checked ? prev.filter(id => id !== t.track_id) : [...prev, t.track_id]
+                                          )}
+                                        />
+                                        <span className="leading-tight">
+                                          <span className="font-medium">#{t.track_id}</span>
+                                          <span className="text-[10px] text-slate-500 block">
+                                            {formatSceneTime(t.first_time_s)}–{formatSceneTime(t.last_time_s)}
+                                            <span className="ml-1">({t.frame_count}x)</span>
+                                          </span>
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                            {teamBCount > 0 && (
+                              <div className="border border-blue-200 rounded-lg p-2 bg-blue-50/50">
+                                <div className="flex items-center justify-between mb-1.5">
+                                  <span className="text-xs font-bold text-blue-700">{displayTeamBName}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const allB = byTeam.B.map(t => t.track_id);
+                                      const allSelected = allB.every(id => selectedTrackIds.includes(id));
+                                      setSelectedTrackIds(prev =>
+                                        allSelected ? prev.filter(id => !allB.includes(id)) : [...new Set([...prev, ...allB])]
+                                      );
+                                    }}
+                                    className="text-[11px] text-blue-600 underline hover:text-blue-800"
+                                  >
+                                    {teamBSelected === teamBCount ? 'alle abwählen' : 'alle wählen'}
+                                  </button>
+                                </div>
+                                <div className="flex flex-col gap-1 max-h-40 overflow-y-auto">
+                                  {byTeam.B.map(t => {
+                                    const checked = selectedTrackIds.includes(t.track_id);
+                                    return (
+                                      <label key={t.track_id} className="flex items-start gap-1.5 text-xs text-slate-700 cursor-pointer hover:bg-blue-100/50 rounded px-1 py-0.5">
+                                        <input
+                                          type="checkbox"
+                                          className="mt-0.5 h-3.5 w-3.5 rounded border-blue-300 text-blue-600 focus:ring-blue-500 shrink-0"
+                                          checked={checked}
+                                          onChange={() => setSelectedTrackIds(prev =>
+                                            checked ? prev.filter(id => id !== t.track_id) : [...prev, t.track_id]
+                                          )}
+                                        />
+                                        <span className="leading-tight">
+                                          <span className="font-medium">#{t.track_id}</span>
+                                          <span className="text-[10px] text-slate-500 block">
+                                            {formatSceneTime(t.first_time_s)}–{formatSceneTime(t.last_time_s)}
+                                            <span className="ml-1">({t.frame_count}x)</span>
+                                          </span>
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                          {teamUCount > 0 && (
+                            <div className="mt-2 border border-slate-200 rounded-lg p-2 bg-slate-50">
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-xs font-bold text-slate-600">Unbekanntes Team</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const allU = byTeam.U.map(t => t.track_id);
+                                    const allSelected = allU.every(id => selectedTrackIds.includes(id));
+                                    setSelectedTrackIds(prev =>
+                                      allSelected ? prev.filter(id => !allU.includes(id)) : [...new Set([...prev, ...allU])]
+                                    );
+                                  }}
+                                  className="text-[11px] text-slate-500 underline hover:text-slate-700"
+                                >
+                                  {teamUSelected === teamUCount ? 'alle abwählen' : 'alle wählen'}
+                                </button>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {byTeam.U.map(t => {
+                                  const checked = selectedTrackIds.includes(t.track_id);
+                                  return (
+                                    <label key={t.track_id} className="flex items-start gap-1 text-xs text-slate-600 cursor-pointer hover:bg-slate-100 rounded px-1.5 py-0.5">
+                                      <input
+                                        type="checkbox"
+                                        className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-slate-500 focus:ring-slate-400 shrink-0"
+                                        checked={checked}
+                                        onChange={() => setSelectedTrackIds(prev =>
+                                          checked ? prev.filter(id => id !== t.track_id) : [...prev, t.track_id]
+                                        )}
+                                      />
+                                      <span className="leading-tight">
+                                        <span className="font-medium">#{t.track_id}</span>
+                                        <span className="text-[10px] text-slate-400 block">
+                                          {formatSceneTime(t.first_time_s)}–{formatSceneTime(t.last_time_s)}
+                                        </span>
+                                      </span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </Card>
+                    );
+                  })()
+                )}
 
                 {heatmapMode === 'density' ? (
                   <Card className="shadow-xl border-2 border-slate-200">
@@ -1714,6 +2354,14 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                         Farbton zeigt Teamdominanz, Helligkeit die Aktivitaetsdichte pro Bereich.
                       </p>
 
+                      {!heatmapLoading && heatmapPoints !== null && heatmapPoints.length < 10 && selectedTrackIds.length > 0 && (
+                        <div className="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">
+                          Der ausgewählte Spieler hat nur <strong>{heatmapPoints.length}</strong> Datenpunkt{heatmapPoints.length === 1 ? '' : 'e'} in der Heatmap
+                          (benötigt werden ~1000 Frames für eine aussagekräftige Dichte-Darstellung).
+                          Das Sampling (<code className="text-xs bg-amber-100 px-1 rounded">frame_id % 100</code>) reduziert die Datenmenge.
+                        </div>
+                      )}
+
                       <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2">
                         <svg viewBox="0 0 1000 500" className="w-full h-auto">
                           <defs>
@@ -1722,7 +2370,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                             </filter>
                           </defs>
 
-                          <rect x={COURT_X} y={COURT_Y} width={COURT_W} height={COURT_H} rx="20" fill="#f8fafc" stroke="#64748b" strokeWidth="4" />
+                          {/* Court surface */}
+                          <rect x={COURT_X} y={COURT_Y} width={COURT_W} height={COURT_H} rx="6" fill="#e8f0e8" stroke="#64748b" strokeWidth="3" />
 
                           {densityGridCells.map(cell => (
                             <rect
@@ -1736,10 +2385,46 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                             />
                           ))}
 
+                          {/* Center line */}
                           <line x1="500" y1="40" x2="500" y2="460" stroke="#94a3b8" strokeWidth="2" strokeDasharray="10 8" />
-                          <circle cx="100" cy="250" r="52" fill="none" stroke="#cbd5e1" strokeWidth="3" />
-                          <circle cx="900" cy="250" r="52" fill="none" stroke="#cbd5e1" strokeWidth="3" />
-                          <circle cx="500" cy="250" r="42" fill="none" stroke="#cbd5e1" strokeWidth="2" />
+                          {/* Center circle */}
+                          <circle cx="500" cy="250" r="42" fill="none" stroke="#94a3b8" strokeWidth="2" />
+
+                          {/* Goals */}
+                          <rect x="28" y="218.5" width="12" height="63" rx="2" fill="none" stroke="#475569" strokeWidth="3" />
+                          <rect x="960" y="218.5" width="12" height="63" rx="2" fill="none" stroke="#475569" strokeWidth="3" />
+
+                          {/* 6m line — Torraum */}
+                          <g stroke="#475569" strokeWidth="2.5" fill="none">
+                            <path d="M 40 92.5 A 138 126 0 0 1 178 218.5" />
+                            <path d="M 178 281.5 A 138 126 0 0 1 40 407.5" />
+                            <line x1="178" y1="218.5" x2="178" y2="281.5" />
+                            <path d="M 960 92.5 A 138 126 0 0 0 822 218.5" />
+                            <path d="M 822 281.5 A 138 126 0 0 0 960 407.5" />
+                            <line x1="822" y1="218.5" x2="822" y2="281.5" />
+                          </g>
+
+                          {/* 9m line — Freiwurflinie (dashed) */}
+                          <g stroke="#94a3b8" strokeWidth="1.5" fill="none" strokeDasharray="6,5">
+                            <path d="M 108 40 A 207 189 0 0 1 247 218.5" />
+                            <path d="M 247 281.5 A 207 189 0 0 1 108 460" />
+                            <line x1="247" y1="218.5" x2="247" y2="281.5" />
+                            <path d="M 753 218.5 A 207 189 0 0 1 892 40" />
+                            <path d="M 892 460 A 207 189 0 0 1 753 281.5" />
+                            <line x1="753" y1="218.5" x2="753" y2="281.5" />
+                          </g>
+
+                          {/* 7m marks */}
+                          <g stroke="#64748b" strokeWidth="2">
+                            <line x1="201" y1="239.5" x2="201" y2="260.5" />
+                            <line x1="799" y1="239.5" x2="799" y2="260.5" />
+                          </g>
+
+                          {/* 4m dots */}
+                          <g fill="#64748b">
+                            <circle cx="132" cy="250" r="3" />
+                            <circle cx="868" cy="250" r="3" />
+                          </g>
 
                           <g filter="url(#density-blur)">
                             {densityCloudPoints.map(point => (
@@ -1811,6 +2496,97 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   </Card>
                 ))}
                 </div>
+                )}
+
+                {heatmapMode === 'density' && (() => {
+                  const sliderPhase = selectedPhaseId !== null
+                    ? teamPhases.find(p => p.phase_id === selectedPhaseId)
+                    : null;
+                  const sliderMin = sliderPhase?.start_time_s ?? 0;
+                  const sliderMax = sliderPhase?.end_time_s ?? realStats?.duration_seconds ?? 0;
+                  const defaultRange: [number, number] = [sliderMin, sliderMax];
+                  const currentRange = windowRange ?? defaultRange;
+                  return (
+                    <Card className="border border-slate-200">
+                      <div className="p-4 space-y-2">
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-slate-600 font-medium">Zeitfenster</span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-slate-500 text-xs">
+                              {formatSceneTime(currentRange[0])} – {formatSceneTime(currentRange[1])}
+                            </span>
+                            {windowRange !== null && (
+                              <button
+                                type="button"
+                                onClick={() => setWindowRange(null)}
+                                className="text-xs px-2 py-1 rounded bg-slate-200 text-slate-600 hover:bg-slate-300 transition"
+                              >
+                                Zurücksetzen
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <Slider
+                          value={currentRange}
+                          onValueChange={([s, e]) => setWindowRange([s, e])}
+                          min={sliderMin}
+                          max={Math.max(sliderMin, sliderMax)}
+                          step={0.5}
+                        />
+                        <div className="flex justify-between text-xs text-slate-400">
+                          <span>{formatSceneTime(sliderMin)}</span>
+                          <span>{formatSceneTime(sliderMax)}</span>
+                        </div>
+                        <div className="flex items-center gap-4 pt-1">
+                          <div className="flex items-center gap-1">
+                            <label className="text-xs text-slate-500">Start:</label>
+                            <input
+                              type="number"
+                              className="w-20 text-xs rounded border border-slate-300 px-2 py-1 text-slate-700"
+                              value={Math.round(currentRange[0] * 10) / 10}
+                              min={sliderMin}
+                              max={currentRange[1]}
+                              step={0.5}
+                              onChange={e => {
+                                const v = parseFloat(e.target.value);
+                                if (!isNaN(v) && v < currentRange[1]) {
+                                  setWindowRange([v, currentRange[1]]);
+                                }
+                              }}
+                            />
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <label className="text-xs text-slate-500">Ende:</label>
+                            <input
+                              type="number"
+                              className="w-20 text-xs rounded border border-slate-300 px-2 py-1 text-slate-700"
+                              value={Math.round(currentRange[1] * 10) / 10}
+                              min={currentRange[0]}
+                              max={sliderMax}
+                              step={0.5}
+                              onChange={e => {
+                                const v = parseFloat(e.target.value);
+                                if (!isNaN(v) && v > currentRange[0]) {
+                                  setWindowRange([currentRange[0], v]);
+                                }
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </Card>
+                  );
+                })()}
+
+                {selectedPhaseId !== null && matchId && (
+                  (() => {
+                    const ph = teamPhases.find(p => p.phase_id === selectedPhaseId);
+                    if (!ph) return null;
+                    const label = `${ph.offense_team === 'A' ? displayTeamAName : displayTeamBName} Angriff`;
+                    return (
+                      <PhaseVideoPlayer key={ph.phase_id} matchId={matchId} phase={ph} teamLabel={label} />
+                    );
+                  })()
                 )}
               </div>
             ) : (

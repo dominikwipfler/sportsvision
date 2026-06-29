@@ -25,7 +25,7 @@ STATUS_DIR = _MONOREPO_ROOT / "data" / "output" / "status"
 
 # ── SSE event bus ─────────────────────────────────────────────────────────────
 _loop: asyncio.AbstractEventLoop | None = None
-_subscribers: set[asyncio.Queue[dict]] = set()
+_subscribers: set[asyncio.Queue[dict[str, object]]] = set()
 _lock = threading.Lock()
 
 
@@ -34,14 +34,14 @@ def register_loop(loop: asyncio.AbstractEventLoop) -> None:
     _loop = loop
 
 
-def subscribe() -> "asyncio.Queue[dict]":
-    q: asyncio.Queue[dict] = asyncio.Queue()
+def subscribe() -> asyncio.Queue[dict[str, object]]:
+    q: asyncio.Queue[dict[str, object]] = asyncio.Queue()
     with _lock:
         _subscribers.add(q)
     return q
 
 
-def unsubscribe(q: "asyncio.Queue[dict]") -> None:
+def unsubscribe(q: asyncio.Queue[dict[str, object]]) -> None:
     with _lock:
         _subscribers.discard(q)
 

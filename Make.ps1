@@ -21,8 +21,9 @@ function Invoke-SetupBackend {
 }
 
 function Invoke-SetupFrontend {
-    Invoke-SetupMoon
-    & $MOON_BIN run frontend:setup
+    Push-Location packages\frontend
+    try { pnpm install }
+    finally { Pop-Location }
 }
 
 function Invoke-SetupMoon {
@@ -60,15 +61,20 @@ function Invoke-Setup {
 # ── Development ───────────────────────────────────────────────────────────────
 
 function Invoke-Dev {
-    Invoke-SetupMoon
     Write-Host "Starting WELS platform..."
     Write-Host "  Backend  -> http://localhost:8000"
     Write-Host "  Frontend -> http://localhost:3000"
     Write-Host "  Docs     -> http://localhost:8080"
     Write-Host "  Press Ctrl+C to stop all services"
 
-    $moonJob = Start-Process -FilePath $MOON_BIN `
-        -ArgumentList "run", "backend:run", "frontend:run" `
+    $backendJob = Start-Process -FilePath "uv" `
+        -ArgumentList "run", "uvicorn", "backend.app:app", "--reload", "--port", "8000" `
+        -WorkingDirectory "packages\\backend" `
+        -PassThru -NoNewWindow
+
+    $frontendJob = Start-Process -FilePath "cmd.exe" `
+        -ArgumentList "/c", "pnpm", "dev" `
+        -WorkingDirectory "packages\\frontend" `
         -PassThru -NoNewWindow
 
     Push-Location packages\backend
@@ -78,10 +84,11 @@ function Invoke-Dev {
     Pop-Location
 
     try {
-        Wait-Process -Id $moonJob.Id
+        Wait-Process -Id $backendJob.Id, $frontendJob.Id, $docsJob.Id
     }
     finally {
-        Stop-Process -Id $moonJob.Id  -ErrorAction SilentlyContinue
+        Stop-Process -Id $backendJob.Id -ErrorAction SilentlyContinue
+        Stop-Process -Id $frontendJob.Id -ErrorAction SilentlyContinue
         Stop-Process -Id $docsJob.Id  -ErrorAction SilentlyContinue
     }
 }
@@ -93,13 +100,15 @@ function Invoke-RunBackend {
 }
 
 function Invoke-RunFrontend {
-    Invoke-SetupMoon
-    & $MOON_BIN run frontend:run
+    Push-Location packages\frontend
+    try { pnpm dev }
+    finally { Pop-Location }
 }
 
 function Invoke-BuildFrontend {
-    Invoke-SetupMoon
-    & $MOON_BIN run frontend:build
+    Push-Location packages\frontend
+    try { pnpm build }
+    finally { Pop-Location }
 }
 
 # ── Lint ──────────────────────────────────────────────────────────────────────
@@ -111,8 +120,9 @@ function Invoke-LintBackend {
 }
 
 function Invoke-LintFrontend {
-    Invoke-SetupMoon
-    & $MOON_BIN run frontend:lint
+    Push-Location packages\frontend
+    try { pnpm lint }
+    finally { Pop-Location }
 }
 
 function Invoke-Lint {
@@ -129,8 +139,9 @@ function Invoke-TypecheckBackend {
 }
 
 function Invoke-TypecheckFrontend {
-    Invoke-SetupMoon
-    & $MOON_BIN run frontend:typecheck
+    Push-Location packages\frontend
+    try { pnpm typecheck }
+    finally { Pop-Location }
 }
 
 function Invoke-Typecheck {
