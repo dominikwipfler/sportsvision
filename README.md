@@ -34,7 +34,6 @@ wels-monorepo/
 │   ├── matches.duckdb  # All match data
 │   ├── models/         # YOLO weights + trained checkpoints
 │   └── videos/         # Recommended location for match recordings
-├── docs/               # MkDocs documentation
 ├── .moon/              # Moon workspace config
 ├── Makefile
 ├── ruff.toml           # Shared lint/format config
@@ -58,7 +57,7 @@ No system Python is required — uv downloads and manages its own CPython builds
 sh bootstrap.sh          # installs make, xz-utils, uv, and Python 3.12 — no system Python needed
 source ~/.local/bin/env  # activate uv in the current shell (only needed if uv was just installed)
 make setup               # venvs, deps, moon, pre-commit hooks
-make dev                 # backend + frontend + docs in parallel
+make dev                 # backend + frontend in parallel
 ```
 
 if this error appears:
@@ -93,7 +92,6 @@ make dev
 |---------|-----|
 | Backend API | http://localhost:8000 |
 | Frontend | http://localhost:3000 |
-| Docs | http://localhost:8080 |
 
 ## Running with Docker
 
@@ -125,8 +123,6 @@ nvidia-container-toolkit; use the GPU override only when a GPU is present.
 | Backend API | http://localhost:8000 |
 
 On first start the backend downloads the YOLO model weights from Google Drive automatically. Subsequent restarts are instant (files are cached on the `wels-data` volume).
-
-See [docs/deployment.md](docs/deployment.md) for the full guide including GPU setup and troubleshooting.
 
 ## Processing a match video
 
@@ -166,8 +162,6 @@ uv run wels-score 2026-04-13_wels_vs_linz \
 `wels-score` writes three tables to DuckDB: `action_predictions`, `formations`, and
 `possession_phases`. The backend reads from these — no inference at request time.
 
-See [ML — Training](docs/ml/training.md) for the full annotation, training, and scoring workflow.
-
 ## Commands
 
 ```bash
@@ -176,7 +170,6 @@ make format           # ruff format (all packages)
 make typecheck        # ty (all packages)
 make test             # pytest — non-integration tests (all packages)
 make test-integration # integration tests (require GPU + video files)
-make docs             # docs server at http://localhost:8080
 ```
 
 Moon (parallel + cached):
@@ -217,6 +210,5 @@ cd packages/frontend && pnpm add -D <package>  # dev dep
 | [tsc](https://www.typescriptlang.org/) | Frontend type checking | `packages/frontend/tsconfig*.json` |
 | [Vite](https://vitejs.dev/) + [React](https://react.dev/) + [Tailwind v4](https://tailwindcss.com/) + [shadcn/ui](https://ui.shadcn.com/) | Frontend stack | `packages/frontend/` |
 | [moon](https://moonrepo.dev/) | Parallel task runner + caching, installs Node + pnpm | `.moon/`, `moon.yml` per package |
-| [MkDocs Material](https://squidfunk.github.io/mkdocs-material/) | Documentation | `mkdocs.yml` |
 | [pre-commit](https://pre-commit.com/) | Git hooks | `.pre-commit-config.yaml` |
 | [GitHub Actions](https://github.com/features/actions) | CI | `.github/workflows/tests.yml` |

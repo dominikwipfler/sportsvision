@@ -5,7 +5,6 @@
        format format-backend \
        test test-backend test-integration test-pipeline \
        explore-db \
-       docs docs-build \
        auth \
        stop clean
 
@@ -80,11 +79,9 @@ dev: $(MOON_BIN)
 	@echo "Starting WELS platform..."
 	@echo "  Backend  → http://localhost:8000"
 	@echo "  Frontend → http://localhost:3000"
-	@echo "  Docs     → http://localhost:8080"
 	@echo "  Press Ctrl+C to stop all services"
 	@trap 'kill 0; exit 0' INT TERM; \
 	 $(MOON_BIN) run backend:run frontend:run 2>&1 & \
-	 cd packages/backend && uv run mkdocs serve -f ../../mkdocs.yml -a localhost:8080 & \
 	 wait
 
 run-backend:
@@ -135,12 +132,6 @@ explore-db:
 		exit 1; \
 	fi
 	duckdb $(DUCKDB_FILE) -ui
-
-docs:
-	cd packages/backend && uv run mkdocs serve -f ../../mkdocs.yml -a localhost:8080
-
-docs-build:
-	cd packages/backend && uv run mkdocs build -f ../../mkdocs.yml
 
 ## Authenticate with Google Drive once to generate credentials/token.json.
 ## Requires credentials/credentials.json (download from Google Cloud Console).
