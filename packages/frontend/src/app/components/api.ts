@@ -274,6 +274,53 @@ export interface TeamPhase {
   end_time_s: number;
 }
 
+export interface TrackInfo {
+  track_id: number;
+  team: string;
+  first_frame: number;
+  last_frame: number;
+  frame_count: number;
+  first_time_s: number;
+  last_time_s: number;
+}
+
+export interface HeatmapPointsData {
+  available_track_ids: TrackInfo[];
+  heatmap_points: Array<{ x: number; y: number; team: string }>;
+}
+
+export async function fetchHeatmapPoints(
+  matchId: string,
+  opts?: {
+    phaseId?: number;
+    trackIds?: number[];
+    perspective?: 'offense' | 'defense' | 'both';
+    windowStartS?: number;
+    windowEndS?: number;
+  },
+): Promise<HeatmapPointsData | null> {
+  try {
+    const params = new URLSearchParams();
+    if (opts?.phaseId !== undefined) params.set('phase_id', String(opts.phaseId));
+    if (opts?.trackIds && opts.trackIds.length > 0) {
+      params.set('track_ids', opts.trackIds.join(','));
+    }
+    if (opts?.perspective && opts.perspective !== 'both') {
+      params.set('perspective', opts.perspective);
+    }
+    if (opts?.windowStartS !== undefined && opts?.windowEndS !== undefined) {
+      params.set('window_start_s', String(opts.windowStartS));
+      params.set('window_end_s', String(opts.windowEndS));
+    }
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await fetch(`${BASE}/api/v1/matches/${matchId}/heatmap-points${qs}`);
+    if (!res.ok) return null;
+    return res.json() as Promise<HeatmapPointsData>;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchTeamPhases(matchId: string): Promise<TeamPhase[]> {
   try {
     const res = await fetch(`${BASE}/api/v1/matches/${matchId}/team-phases`);

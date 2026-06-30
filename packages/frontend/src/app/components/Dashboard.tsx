@@ -163,6 +163,15 @@ function generateMockAnalysis(teamAName = 'Team A', teamBName = 'Team B'): any {
       { id: 4, name: 'Spieler #4', shots: 6, goals: 4, assists: 4, distance: 2891, team: 'A' },
       { id: 18, name: 'Spieler #18', shots: 7, goals: 4, assists: 1, distance: 2447, team: 'B' },
     ],
+    throws: [
+      { frame_id: 100, track_id: 417, team: 'B', court_x: 16.2, court_y: 9.8, is_goal: false, throw_type: 'Sprungwurf' },
+      { frame_id: 250, track_id: 285, team: 'B', court_x: 9.5, court_y: 2.1, is_goal: true, throw_type: 'Durchbruch' },
+      { frame_id: 750, track_id: 338, team: 'A', court_x: 14.3, court_y: 13.5, is_goal: false, throw_type: 'Sprungwurf' },
+      { frame_id: 820, track_id: 903, team: 'A', court_x: 5.8, court_y: 9.2, is_goal: true, throw_type: 'Dreher' },
+      { frame_id: 920, track_id: 619, team: 'A', court_x: 15.8, court_y: 14.7, is_goal: true, throw_type: 'Sprungwurf' },
+      { frame_id: 1050, track_id: 629, team: 'A', court_x: 9.2, court_y: 3.8, is_goal: false, throw_type: 'Kempa' },
+      { frame_id: 1150, track_id: 658, team: 'A', court_x: 5.1, court_y: 10.8, is_goal: true, throw_type: 'Aufsetzer' },
+    ],
     events: [
       { time: '02:34', type: 'goal', description: 'Tor durch Spieler #7 - Sprungwurf aus 8m' },
       { time: '05:12', type: 'save', description: 'Parade des Torwarts - Wurf von Spieler #13' },
