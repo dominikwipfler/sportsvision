@@ -96,6 +96,58 @@ CREATE TABLE IF NOT EXISTS formation_scenes (
 CREATE INDEX IF NOT EXISTS idx_formation_scenes_match
     ON formation_scenes (match_id, formation, team);
 
+-- Detected offensive plays (Spielzugerkennung, rule-based — see analysis/plays.py).
+-- One row per detected play with start/end timestamps for video seeking.
+-- track_ids is a JSON array of involved track ids; details is a JSON object
+-- with detector metadata and downsampled trajectories for the frontend
+-- field visualisation ({"goal_x": …, "tracks": [{"track_id", "points": [[t,x,y],…]}]}).
+CREATE TABLE IF NOT EXISTS play_events (
+    match_id      TEXT    NOT NULL,
+    event_id      INTEGER NOT NULL,
+    play_type     TEXT    NOT NULL,   -- 'kreuzen' | 'einlaeufer' | 'parallelstoss' | 'tempogegenstoss'
+    team          TEXT    NOT NULL,   -- attacking team: 'A' | 'B'
+    start_frame   INTEGER NOT NULL,
+    end_frame     INTEGER NOT NULL,
+    start_time_s  DOUBLE  NOT NULL,
+    end_time_s    DOUBLE  NOT NULL,
+    confidence    DOUBLE  NOT NULL,   -- heuristic 0..1
+    track_ids     TEXT    NOT NULL,   -- JSON array
+    details       TEXT,               -- JSON object
+    PRIMARY KEY (match_id, event_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_play_events_match
+    ON play_events (match_id, play_type, team);
+
+-- Attack sequences (Angriffe): one row per positional attack, derived from
+-- the attack contexts in analysis/plays.py. outcome links the attack to the
+-- scoreboard goal events ('unknown' when no scoreboard data exists).
+-- play_events.sequence_id references attack_sequences.sequence_id.
+CREATE TABLE IF NOT EXISTS attack_sequences (
+    match_id      TEXT    NOT NULL,
+    sequence_id   INTEGER NOT NULL,
+    team          TEXT    NOT NULL,   -- attacking team 'A' | 'B'
+    goal_x        DOUBLE  NOT NULL,   -- attacked goal: 0 or 40
+    start_frame   INTEGER NOT NULL,
+    end_frame     INTEGER NOT NULL,
+    start_time_s  DOUBLE  NOT NULL,
+    end_time_s    DOUBLE  NOT NULL,
+    outcome       TEXT    NOT NULL,   -- 'goal' | 'no_goal' | 'unknown'
+    event_count   INTEGER NOT NULL,
+    PRIMARY KEY (match_id, sequence_id)
+);
+
+-- Coach verdicts on detected play events (label loop). Written by the
+-- backend (frontend ✓/✗ buttons); training data for a future ML filter.
+-- Cleared together with play_events on re-scoring: event_ids change.
+CREATE TABLE IF NOT EXISTS play_event_labels (
+    match_id    TEXT    NOT NULL,
+    event_id    INTEGER NOT NULL,
+    verdict     TEXT    NOT NULL,    -- 'correct' | 'wrong'
+    labeled_at  TIMESTAMP DEFAULT current_timestamp,
+    PRIMARY KEY (match_id, event_id)
+);
+
 -- Offense/defense phases detected from team centroid positions (homography):
 -- in established play the defending team's centroid is closer to the goal the
 -- play clusters around. Independent of ball detection (has_ball). Unlabelled
@@ -117,6 +169,11 @@ CREATE INDEX IF NOT EXISTS idx_team_phases_match
     ON team_phases (match_id, start_frame);
 """
 
+# Idempotent migrations for columns added after the initial table creation
+_ML_MIGRATIONS_SQL = """
+ALTER TABLE play_events ADD COLUMN IF NOT EXISTS sequence_id INTEGER;
+"""
+
 
 def connect(db_path: Path) -> duckdb.DuckDBPyConnection:
     """
@@ -130,4 +187,5 @@ def connect(db_path: Path) -> duckdb.DuckDBPyConnection:
         )
     conn = duckdb.connect(str(db_path))
     conn.execute(_ML_SCHEMA_SQL)
+    conn.execute(_ML_MIGRATIONS_SQL)
     return conn

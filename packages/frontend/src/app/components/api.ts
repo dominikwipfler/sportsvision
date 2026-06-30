@@ -181,6 +181,88 @@ export async function fetchFormationScenes(
   }
 }
 
+export interface PlayTrack {
+  track_id: number;          // -1 marks the team centroid (Tempogegenstoß)
+  points: Array<[number, number, number]>;  // [t_seconds, court_x_m, court_y_m]
+}
+
+export interface PlayEventDetails {
+  goal_x?: number;           // attacked goal: 0 or 40
+  tracks?: PlayTrack[];
+  [key: string]: unknown;    // detector-specific metrics
+}
+
+export interface PlayEvent {
+  event_id: number;
+  play_type: string;         // 'kreuzen' | 'einlaeufer' | 'parallelstoss' | 'tempogegenstoss'
+  team: string;              // attacking team 'A' | 'B'
+  start_frame: number;
+  end_frame: number;
+  start_time_s: number;
+  end_time_s: number;
+  confidence: number;
+  track_ids: number[];
+  details: PlayEventDetails | null;
+  sequence_id?: number | null;                       // attack the event belongs to
+  outcome?: 'goal' | 'no_goal' | 'unknown' | null;   // attack outcome
+  label?: 'correct' | 'wrong' | null;                // coach verdict (label loop)
+}
+
+export interface PlaySummary {
+  play_type: string;
+  team: string;
+  count: number;
+  avg_confidence: number;
+  attacks_rated?: number;        // attacks containing this play with known outcome
+  attacks_goal?: number;
+  success_rate?: number | null;  // attacks_goal / attacks_rated
+}
+
+export async function labelPlayEvent(
+  matchId: string,
+  eventId: number,
+  verdict: 'correct' | 'wrong' | null,
+): Promise<boolean> {
+  try {
+    const res = await fetch(`${BASE}/api/v1/matches/${matchId}/plays/${eventId}/label`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ verdict }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchPlaySummary(matchId: string): Promise<PlaySummary[]> {
+  try {
+    const res = await fetch(`${BASE}/api/v1/matches/${matchId}/play-summary`);
+    if (!res.ok) return [];
+    return res.json() as Promise<PlaySummary[]>;
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchPlays(
+  matchId: string,
+  playType?: string,
+  team?: string,
+): Promise<PlayEvent[]> {
+  const params = new URLSearchParams();
+  if (playType) params.set('play_type', playType);
+  if (team) params.set('team', team);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  try {
+    const res = await fetch(`${BASE}/api/v1/matches/${matchId}/plays${qs}`);
+    if (!res.ok) return [];
+    return res.json() as Promise<PlayEvent[]>;
+  } catch {
+    return [];
+  }
+}
+
 export interface TeamPhase {
   phase_id: number;
   offense_team: string;

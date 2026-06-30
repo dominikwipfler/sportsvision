@@ -6,6 +6,9 @@ node_modules/
 /build/
 /.vite/
 
+# TypeScript incremental build cache (build artifact, never commit)
+*.tsbuildinfo
+
 # Local env files
 .env
 .env.*

@@ -154,6 +154,10 @@ cd packages/ml
 uv run wels-score <match_id>
 uv run wels-score <match_id> --checkpoint data/input/models/action_predictor_best.pt
 
+# Play detection only (Spielzugerkennung — also runs as step 4 of wels-score)
+cd packages/ml
+uv run wels-plays <match_id>
+
 # Moon (parallel + cached)
 ./tools/moon run :lint
 ./tools/moon run :typecheck
@@ -185,7 +189,8 @@ uv run wels-score <match_id> --checkpoint data/input/models/action_predictor_bes
 - `data/features.py` contains all DuckDB read queries; keep SQL out of other modules.
 - `data/graphs.py` converts frame dicts to PyG `Data` objects — no I/O.
 - `models/action.py` is a plain `nn.Module` — no DuckDB, no file I/O.
-- `scoring.py` / `MatchScorer` is the only place that writes to DuckDB (3 tables: `action_predictions`, `formations`, `possession_phases`).
+- `scoring.py` / `MatchScorer` is the only place that writes to DuckDB (`action_predictions`, `formations`, `possession_phases`, `play_events` + formation embedding/scene tables).
+- `analysis/plays.py` (Spielzugerkennung) is pure — design rationale and thresholds in `analysis/DESIGN.md`.
 - `analysis/formation.py` and `analysis/possession.py` are pure functions — no DB, no GPU. Test them without any setup.
 - `storage/schema.py` defines the ML output tables. `connect()` requires the DB to already exist (run `wels-ingest` first).
 - Device selection is automatic: `WELS_DEVICE` defaults to `auto` (resolves to CUDA if a GPU is available, else CPU) across ingestion and ml. Each package resolves it through its own `device.py` (`resolve_device`). Force a device with `WELS_DEVICE=cuda` or `WELS_DEVICE=cpu`.
