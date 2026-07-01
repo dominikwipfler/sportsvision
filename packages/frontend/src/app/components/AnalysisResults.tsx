@@ -805,16 +805,18 @@ function OutputVideoTab({
   matchId,
   teamAName,
   teamBName,
+  status,
+  videoPath,
 }: {
   matchId?: string;
   teamAName: string;
   teamBName: string;
+  status: 'loading' | 'processing' | 'ready' | 'unavailable' | 'error';
+  videoPath: string | null;
 }) {
-  const [videoPath, setVideoPath] = useState<string | null>(null);
-  const [status, setStatus] = useState<
-    'loading' | 'processing' | 'ready' | 'unavailable' | 'error'
-  >('loading');  const [phases, setPhases] = useState<TeamPhase[]>([]);
+  const [phases, setPhases] = useState<TeamPhase[]>([]);
   const [currentPhase, setCurrentPhase] = useState<TeamPhase | null>(null);
+  const [playbackFailed, setPlaybackFailed] = useState(false);
 
   useEffect(() => {
     if (!matchId) return;
@@ -837,47 +839,6 @@ function OutputVideoTab({
   );
 
   const teamName = (team: string) => (team === 'A' ? teamAName : teamBName);
-
-  useEffect(() => {
-    if (!matchId) {
-      setStatus('loading');
-      return;
-    }
-
-    let cancelled = false;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-    const checkVideo = async () => {
-      if (cancelled) return;
-      try {
-        const response = await fetch(`${BACKEND_URL}/api/v1/videos/${matchId}/output`);
-        const result = await response.json();
-        if (cancelled) return;
-
-        if (result.status === 'ready') {
-          setVideoPath(`${BACKEND_URL}/api/v1/videos/${matchId}/output/video`);
-          setStatus('ready');
-        } else if (result.status === 'processing') {
-          setStatus('processing');
-          timeoutId = setTimeout(checkVideo, 5000);
-        } else {
-          // Terminal without a video file: annotation was skipped at upload
-          // (status "done" + video_path null) or the pipeline failed.
-          setStatus('unavailable');
-        }
-      } catch {
-        if (!cancelled) setStatus('error');
-      }
-    };
-
-    setStatus('loading');
-    checkVideo();
-
-    return () => {
-      cancelled = true;
-      if (timeoutId !== null) clearTimeout(timeoutId);
-    };
-  }, [matchId]);
 
   if (status === 'loading' || status === 'processing') {
     return (
@@ -910,7 +871,7 @@ function OutputVideoTab({
     );
   }
 
-  if (status === 'error' || !videoPath) {
+  if (status === 'error' || playbackFailed || !videoPath) {
     return (
       <Card className="p-8 shadow-xl border-2 border-red-200">
         <div className="flex flex-col items-center justify-center py-12">
@@ -961,7 +922,7 @@ function OutputVideoTab({
           onError={(e) => {
             const target = e.target as HTMLVideoElement;
             console.error("Video load error:", target.error?.code, target.src);
-            setStatus('error');
+            setPlaybackFailed(true);
           }}
           onLoadedMetadata={(e) => {
             const target = e.target as HTMLVideoElement;
@@ -1002,6 +963,56 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   const [availableTrackIds, setAvailableTrackIds] = useState<TrackInfo[]>([]);
   const [hoveredThrow, setHoveredThrow] = useState<Throw | null>(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
+  const [outputVideoStatus, setOutputVideoStatus] = useState<
+    'loading' | 'processing' | 'ready' | 'unavailable' | 'error'
+  >('loading');
+  const [outputVideoPath, setOutputVideoPath] = useState<string | null>(null);
+
+  // Poll the output-video endpoint so we only surface the tab when a video
+  // was actually generated (annotation can be skipped at upload).
+  useEffect(() => {
+    if (!matchId) {
+      setOutputVideoStatus('loading');
+      return;
+    }
+
+    let cancelled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const checkVideo = async () => {
+      if (cancelled) return;
+      try {
+        const response = await fetch(`${BACKEND_URL}/api/v1/videos/${matchId}/output`);
+        const result = await response.json();
+        if (cancelled) return;
+
+        if (result.status === 'ready') {
+          setOutputVideoPath(`${BACKEND_URL}/api/v1/videos/${matchId}/output/video`);
+          setOutputVideoStatus('ready');
+        } else if (result.status === 'processing') {
+          setOutputVideoStatus('processing');
+          timeoutId = setTimeout(checkVideo, 5000);
+        } else {
+          // Terminal without a video file: annotation was skipped at upload
+          // (status "done" + video_path null) or the pipeline failed.
+          setOutputVideoStatus('unavailable');
+        }
+      } catch {
+        if (!cancelled) setOutputVideoStatus('error');
+      }
+    };
+
+    setOutputVideoStatus('loading');
+    checkVideo();
+
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    };
+  }, [matchId]);
+
+  const showOutputVideoTab =
+    outputVideoStatus === 'ready' || outputVideoStatus === 'processing';
 
   useEffect(() => {
     if (!matchId) return;
@@ -1494,12 +1505,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
 
       {/* Detailed Analysis Tabs */}
       <motion.div variants={itemVariants}>
-        <Tabs defaultValue="quality" className="w-full">
-          <TabsList className="grid w-full grid-cols-7 bg-gradient-to-r from-blue-100 to-orange-100 p-1 rounded-xl">
-            <TabsTrigger value="quality" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
-              <CheckCircle2 className="w-4 h-4 mr-2" />
-              Qualität
-            </TabsTrigger>
+        <Tabs defaultValue="formations" className="w-full">
+          <TabsList className={`grid w-full ${showOutputVideoTab ? 'grid-cols-7' : 'grid-cols-6'} bg-gradient-to-r from-blue-100 to-orange-100 p-1 rounded-xl`}>
             <TabsTrigger value="formations" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
               <Shield className="w-4 h-4 mr-2" />
               Abwehr
@@ -1520,9 +1527,15 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
               <MapPin className="w-4 h-4 mr-2" />
               Heatmap
             </TabsTrigger>
-            <TabsTrigger value="output" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
-              <Video className="w-4 h-4 mr-2" />
-              Output Video
+            {showOutputVideoTab && (
+              <TabsTrigger value="output" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
+                <Video className="w-4 h-4 mr-2" />
+                Output Video
+              </TabsTrigger>
+            )}
+            <TabsTrigger value="quality" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
+              <CheckCircle2 className="w-4 h-4 mr-2" />
+              Qualität
             </TabsTrigger>
           </TabsList>
 
@@ -2919,13 +2932,17 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
             )}
           </TabsContent>
 
-          <TabsContent value="output" className="mt-6">
-            <OutputVideoTab
-              matchId={matchId}
-              teamAName={displayTeamAName}
-              teamBName={displayTeamBName}
-            />
-          </TabsContent>
+          {showOutputVideoTab && (
+            <TabsContent value="output" className="mt-6">
+              <OutputVideoTab
+                matchId={matchId}
+                teamAName={displayTeamAName}
+                teamBName={displayTeamBName}
+                status={outputVideoStatus}
+                videoPath={outputVideoPath}
+              />
+            </TabsContent>
+          )}
         </Tabs>
       </motion.div>
     </motion.div>
