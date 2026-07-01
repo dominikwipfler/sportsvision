@@ -1,11 +1,11 @@
-import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X, ChevronDown, ChevronUp, ArrowLeft, Crosshair } from 'lucide-react';
+import { Users, Activity, Target, MapPin, Clock, Award, Zap, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X, ChevronDown, ChevronUp, ArrowLeft, Crosshair } from 'lucide-react';
 import { Card } from './ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
 import { Slider } from './ui/slider';
 import { motion } from 'motion/react';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchTeamPhases, TeamPhase, fetchHeatmapPoints, TrackInfo } from './api';
+import { fetchMatchStats, patchMatch, MatchStats, fetchFormationSummary, FormationSummary, fetchFormationScenes, FormationScene, fetchTeamPhases, TeamPhase, fetchHeatmapPoints, TrackInfo, fetchPlaySummary, fetchPlays, labelPlayEvent, PlaySummary, PlayEvent, PlayEventDetails } from './api';
 import { ScoreboardCard } from './ScoreboardCard';
 
 const COURT_X = 40;
@@ -435,7 +435,7 @@ function PhaseVideoPlayer({ matchId, phase, teamLabel }: { matchId: string; phas
   );
 }
 
-function ScenePlayer({ matchId, scene }: { matchId: string; scene: FormationScene }) {
+function ScenePlayer({ matchId, scene }: { matchId: string; scene: { start_time_s: number; end_time_s: number } }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const src = `${BACKEND_URL}/api/v1/matches/${matchId}/video`;
 
@@ -474,6 +474,235 @@ function ScenePlayer({ matchId, scene }: { matchId: string; scene: FormationScen
       >
         Ihr Browser unterstützt das Video-Element nicht.
       </video>
+    </div>
+  );
+}
+
+// ── Play detection (Spielzugerkennung) ──────────────────────────────────────
+
+const PLAY_TYPE_META: Record<string, { label: string; description: string }> = {
+  kreuzen: {
+    label: 'Kreuzen',
+    description: 'Zwei Rückraumspieler tauschen laufend die Position',
+  },
+  einlaeufer: {
+    label: 'Einläufer',
+    description: 'Rückraumspieler läuft an den Kreis ein',
+  },
+  parallelstoss: {
+    label: 'Parallelstoß',
+    description: 'Zwei Rückraumspieler stoßen gemeinsam Richtung Tor',
+  },
+  tempogegenstoss: {
+    label: 'Tempogegenstoß',
+    description: 'Schneller Gegenstoß aus der eigenen Hälfte',
+  },
+};
+
+const TRACK_COLORS = ['#dc2626', '#ea580c', '#0284c7', '#7c3aed'];
+
+/** Mini top-view court (40x20m) with the trajectories of the involved players. */
+function PlayEventField({ details }: { details: PlayEventDetails | null }) {
+  const tracks = details?.tracks ?? [];
+  if (tracks.length === 0) return null;
+
+  return (
+    <div className="p-4 bg-white border-t border-orange-100">
+      <svg viewBox="-1 -1 42 22" className="w-full max-w-xl mx-auto" role="img" aria-label="Spielfeld mit Laufwegen">
+        {/* Court outline, centre line, 6m and 9m lines */}
+        <rect x="0" y="0" width="40" height="20" fill="#f0f9ff" stroke="#94a3b8" strokeWidth="0.15" />
+        <line x1="20" y1="0" x2="20" y2="20" stroke="#94a3b8" strokeWidth="0.1" />
+        <path d="M 0 4 A 6 6 0 0 1 6 10 A 6 6 0 0 1 0 16" fill="none" stroke="#94a3b8" strokeWidth="0.12" />
+        <path d="M 40 4 A 6 6 0 0 0 34 10 A 6 6 0 0 0 40 16" fill="none" stroke="#94a3b8" strokeWidth="0.12" />
+        <path d="M 0 1 A 9 9 0 0 1 9 10 A 9 9 0 0 1 0 19" fill="none" stroke="#cbd5e1" strokeWidth="0.1" strokeDasharray="0.5 0.4" />
+        <path d="M 40 1 A 9 9 0 0 0 31 10 A 9 9 0 0 0 40 19" fill="none" stroke="#cbd5e1" strokeWidth="0.1" strokeDasharray="0.5 0.4" />
+        {/* Attacked goal marker */}
+        {typeof details?.goal_x === 'number' && (
+          <rect x={details.goal_x === 0 ? -0.6 : 40} y="8.5" width="0.6" height="3" fill="#16a34a" />
+        )}
+        {/* Trajectories: dot at start, arrowhead-ish dot at end */}
+        {tracks.map((track, i) => {
+          const color = TRACK_COLORS[i % TRACK_COLORS.length];
+          const pts = track.points;
+          if (pts.length < 2) return null;
+          const polyline = pts.map(([, x, y]) => `${x},${y}`).join(' ');
+          const [, x0, y0] = pts[0];
+          const [, x1, y1] = pts[pts.length - 1];
+          const isCentroid = track.track_id === -1;
+          return (
+            <g key={track.track_id}>
+              <polyline
+                points={polyline}
+                fill="none"
+                stroke={color}
+                strokeWidth="0.3"
+                strokeLinecap="round"
+                strokeDasharray={isCentroid ? '0.8 0.5' : undefined}
+                opacity="0.85"
+              />
+              <circle cx={x0} cy={y0} r="0.4" fill="white" stroke={color} strokeWidth="0.2" />
+              <circle cx={x1} cy={y1} r="0.5" fill={color} />
+            </g>
+          );
+        })}
+      </svg>
+      <div className="flex flex-wrap gap-4 justify-center mt-2 text-xs text-gray-600">
+        {tracks.map((track, i) => (
+          <span key={track.track_id} className="flex items-center gap-1.5">
+            <span className="w-3 h-1 rounded" style={{ background: TRACK_COLORS[i % TRACK_COLORS.length] }} />
+            {track.track_id === -1 ? 'Teamschwerpunkt' : `Spieler-Track ${track.track_id}`}
+          </span>
+        ))}
+        <span className="flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-sm bg-green-600" />
+          angegriffenes Tor
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function PlayScenesView({
+  matchId,
+  playType,
+  teamNames,
+  onBack,
+}: {
+  matchId: string;
+  playType: string;
+  teamNames: { A: string; B: string };
+  onBack: () => void;
+}) {
+  const [events, setEvents] = useState<PlayEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [activeEventId, setActiveEventId] = useState<number | null>(null);
+  // Coach verdicts (label loop). Kept locally so a click is reflected instantly;
+  // persisted via labelPlayEvent. Initialised from whatever the backend stored.
+  const [labels, setLabels] = useState<Record<number, 'correct' | 'wrong' | null>>({});
+
+  useEffect(() => {
+    setLoading(true);
+    setActiveEventId(null);
+    fetchPlays(matchId, playType)
+      .then(data => {
+        setEvents(data);
+        setLabels(Object.fromEntries(data.map(e => [e.event_id, e.label ?? null])));
+        setLoading(false);
+      })
+      .catch(() => setLoading(false));
+  }, [matchId, playType]);
+
+  const setVerdict = (eventId: number, verdict: 'correct' | 'wrong') => {
+    // Toggle off when the same verdict is clicked again
+    const next = labels[eventId] === verdict ? null : verdict;
+    setLabels(prev => ({ ...prev, [eventId]: next }));
+    labelPlayEvent(matchId, eventId, next).catch(() => {});
+  };
+
+  const meta = PLAY_TYPE_META[playType] ?? { label: playType, description: '' };
+
+  return (
+    <div>
+      <button
+        onClick={onBack}
+        className="flex items-center gap-2 text-orange-600 hover:text-orange-800 mb-6 font-medium transition-colors"
+      >
+        <ArrowLeft className="w-4 h-4" />
+        Zurück zur Übersicht
+      </button>
+
+      <h3 className="text-2xl font-bold mb-1 flex items-center gap-2">
+        <Play className="w-6 h-6 text-orange-600" />
+        {meta.label}
+      </h3>
+      <p className="text-gray-500 mb-6">{meta.description}</p>
+
+      {loading ? (
+        <div className="flex justify-center py-12">
+          <Loader2 className="w-8 h-8 animate-spin text-orange-600" />
+        </div>
+      ) : events.length === 0 ? (
+        <div className="flex flex-col items-center py-16 text-gray-500">
+          <Play className="w-12 h-12 mb-4 opacity-30" />
+          <p className="text-lg font-medium">Keine Szenen verfügbar</p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <p className="text-sm text-gray-500 mb-4">{events.length} Szene{events.length !== 1 ? 'n' : ''} gefunden</p>
+          {events.map((event, index) => {
+            const isActive = activeEventId === event.event_id;
+            const duration = Math.max(1, Math.round(event.end_time_s - event.start_time_s));
+            const teamName = event.team === 'A' ? teamNames.A : event.team === 'B' ? teamNames.B : event.team;
+            return (
+              <div key={event.event_id} className="border-2 border-orange-200 rounded-xl overflow-hidden">
+                <div
+                  className={`flex items-center justify-between p-4 cursor-pointer transition-colors ${isActive ? 'bg-orange-50' : 'hover:bg-orange-50'}`}
+                  onClick={() => setActiveEventId(isActive ? null : event.event_id)}
+                >
+                  <div className="flex items-center gap-4">
+                    <span className="w-8 h-8 rounded-full bg-orange-100 text-orange-700 font-bold text-sm flex items-center justify-center shrink-0">
+                      {index + 1}
+                    </span>
+                    <div>
+                      <div className="font-semibold text-gray-800">
+                        {formatSceneTime(event.start_time_s)} – {formatSceneTime(event.end_time_s)}
+                      </div>
+                      <div className="text-sm text-gray-500">{duration}s Dauer</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {event.outcome === 'goal' && (
+                      <Badge className="bg-green-600 text-xs">⚽ Tor</Badge>
+                    )}
+                    {labels[event.event_id] === 'correct' && (
+                      <Badge className="bg-green-600 text-xs">✓ bestätigt</Badge>
+                    )}
+                    {labels[event.event_id] === 'wrong' && (
+                      <Badge className="bg-gray-500 text-xs">✗ falsch</Badge>
+                    )}
+                    <Badge className={event.team === 'A' ? 'bg-red-600 text-xs' : 'bg-blue-600 text-xs'}>{teamName}</Badge>
+                    <Badge className="bg-orange-600 text-xs">Konfidenz {(event.confidence * 100).toFixed(0)}%</Badge>
+                    {isActive
+                      ? <ChevronUp className="w-5 h-5 text-orange-600" />
+                      : <ChevronDown className="w-5 h-5 text-orange-400" />
+                    }
+                  </div>
+                </div>
+                {isActive && (
+                  <>
+                    <PlayEventField details={event.details} />
+                    <ScenePlayer matchId={matchId} scene={event} />
+                    {/* Label loop: coach confirms or rejects the detection */}
+                    <div className="flex items-center gap-3 p-4 bg-orange-50/50 border-t border-orange-100">
+                      <span className="text-sm text-gray-600">Korrekt erkannt?</span>
+                      <button
+                        onClick={() => setVerdict(event.event_id, 'correct')}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border-2 transition-colors ${
+                          labels[event.event_id] === 'correct'
+                            ? 'bg-green-600 text-white border-green-600'
+                            : 'bg-white text-green-700 border-green-300 hover:border-green-500'
+                        }`}
+                      >
+                        <Check className="w-4 h-4" /> Richtig
+                      </button>
+                      <button
+                        onClick={() => setVerdict(event.event_id, 'wrong')}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border-2 transition-colors ${
+                          labels[event.event_id] === 'wrong'
+                            ? 'bg-gray-500 text-white border-gray-500'
+                            : 'bg-white text-gray-700 border-gray-300 hover:border-gray-500'
+                        }`}
+                      >
+                        <X className="w-4 h-4" /> Falsch
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -576,16 +805,18 @@ function OutputVideoTab({
   matchId,
   teamAName,
   teamBName,
+  status,
+  videoPath,
 }: {
   matchId?: string;
   teamAName: string;
   teamBName: string;
+  status: 'loading' | 'processing' | 'ready' | 'unavailable' | 'error';
+  videoPath: string | null;
 }) {
-  const [videoPath, setVideoPath] = useState<string | null>(null);
-  const [status, setStatus] = useState<
-    'loading' | 'processing' | 'ready' | 'unavailable' | 'error'
-  >('loading');  const [phases, setPhases] = useState<TeamPhase[]>([]);
+  const [phases, setPhases] = useState<TeamPhase[]>([]);
   const [currentPhase, setCurrentPhase] = useState<TeamPhase | null>(null);
+  const [playbackFailed, setPlaybackFailed] = useState(false);
 
   useEffect(() => {
     if (!matchId) return;
@@ -608,47 +839,6 @@ function OutputVideoTab({
   );
 
   const teamName = (team: string) => (team === 'A' ? teamAName : teamBName);
-
-  useEffect(() => {
-    if (!matchId) {
-      setStatus('loading');
-      return;
-    }
-
-    let cancelled = false;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-    const checkVideo = async () => {
-      if (cancelled) return;
-      try {
-        const response = await fetch(`${BACKEND_URL}/api/v1/videos/${matchId}/output`);
-        const result = await response.json();
-        if (cancelled) return;
-
-        if (result.status === 'ready') {
-          setVideoPath(`${BACKEND_URL}/api/v1/videos/${matchId}/output/video`);
-          setStatus('ready');
-        } else if (result.status === 'processing') {
-          setStatus('processing');
-          timeoutId = setTimeout(checkVideo, 5000);
-        } else {
-          // Terminal without a video file: annotation was skipped at upload
-          // (status "done" + video_path null) or the pipeline failed.
-          setStatus('unavailable');
-        }
-      } catch {
-        if (!cancelled) setStatus('error');
-      }
-    };
-
-    setStatus('loading');
-    checkVideo();
-
-    return () => {
-      cancelled = true;
-      if (timeoutId !== null) clearTimeout(timeoutId);
-    };
-  }, [matchId]);
 
   if (status === 'loading' || status === 'processing') {
     return (
@@ -681,7 +871,7 @@ function OutputVideoTab({
     );
   }
 
-  if (status === 'error' || !videoPath) {
+  if (status === 'error' || playbackFailed || !videoPath) {
     return (
       <Card className="p-8 shadow-xl border-2 border-red-200">
         <div className="flex flex-col items-center justify-center py-12">
@@ -732,7 +922,7 @@ function OutputVideoTab({
           onError={(e) => {
             const target = e.target as HTMLVideoElement;
             console.error("Video load error:", target.error?.code, target.src);
-            setStatus('error');
+            setPlaybackFailed(true);
           }}
           onLoadedMetadata={(e) => {
             const target = e.target as HTMLVideoElement;
@@ -753,6 +943,8 @@ function OutputVideoTab({
 export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsProps) {
   const [realStats, setRealStats] = useState<MatchStats | null>(null);
   const [formationSummary, setFormationSummary] = useState<FormationSummary[] | null>(null);
+  const [playSummary, setPlaySummary] = useState<PlaySummary[] | null>(null);
+  const [selectedPlayType, setSelectedPlayType] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState(videoName);
   const [teamAName, setTeamAName] = useState(data.teamAName || 'Team A');
   const [teamBName, setTeamBName] = useState(data.teamBName || 'Team B');
@@ -771,12 +963,63 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   const [availableTrackIds, setAvailableTrackIds] = useState<TrackInfo[]>([]);
   const [hoveredThrow, setHoveredThrow] = useState<Throw | null>(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
+  const [outputVideoStatus, setOutputVideoStatus] = useState<
+    'loading' | 'processing' | 'ready' | 'unavailable' | 'error'
+  >('loading');
+  const [outputVideoPath, setOutputVideoPath] = useState<string | null>(null);
+
+  // Poll the output-video endpoint so we only surface the tab when a video
+  // was actually generated (annotation can be skipped at upload).
+  useEffect(() => {
+    if (!matchId) {
+      setOutputVideoStatus('loading');
+      return;
+    }
+
+    let cancelled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const checkVideo = async () => {
+      if (cancelled) return;
+      try {
+        const response = await fetch(`${BACKEND_URL}/api/v1/videos/${matchId}/output`);
+        const result = await response.json();
+        if (cancelled) return;
+
+        if (result.status === 'ready') {
+          setOutputVideoPath(`${BACKEND_URL}/api/v1/videos/${matchId}/output/video`);
+          setOutputVideoStatus('ready');
+        } else if (result.status === 'processing') {
+          setOutputVideoStatus('processing');
+          timeoutId = setTimeout(checkVideo, 5000);
+        } else {
+          // Terminal without a video file: annotation was skipped at upload
+          // (status "done" + video_path null) or the pipeline failed.
+          setOutputVideoStatus('unavailable');
+        }
+      } catch {
+        if (!cancelled) setOutputVideoStatus('error');
+      }
+    };
+
+    setOutputVideoStatus('loading');
+    checkVideo();
+
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    };
+  }, [matchId]);
+
+  const showOutputVideoTab =
+    outputVideoStatus === 'ready' || outputVideoStatus === 'processing';
 
   useEffect(() => {
     if (!matchId) return;
     let cancelled = false;
     fetchMatchStats(matchId).then(d => { if (!cancelled && d) setRealStats(d); }).catch(() => {});
     fetchFormationSummary(matchId).then(d => { if (!cancelled && d) setFormationSummary(d); }).catch(() => {});
+    fetchPlaySummary(matchId).then(d => { if (!cancelled) setPlaySummary(d); }).catch(() => {});
     return () => { cancelled = true; };
   }, [matchId]);
 
@@ -862,16 +1105,11 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   // When a real matchId is present, show real values or "–"; never show misleading mock numbers.
   const hasReal = realStats !== null;
   const display = {
-    framesExtracted:    hasReal ? realStats!.total_frames    : data.framesExtracted,
     duration:           hasReal ? realStats!.duration_seconds : data.duration,
-    playersDetected:    hasReal ? realStats!.players_detected : (matchId ? null : data.playersDetected),
-    ballDetectionRate:  hasReal ? realStats!.ball_detection_rate : (matchId ? null : data.ballDetectionRate),
     possessionA: hasPossession ? realStats!.possession_a : data.possession.teamA,
     possessionB: hasPossession ? realStats!.possession_b : data.possession.teamB,
     playerDetectionRate: hasReal ? realStats!.player_detection_rate : data.qualityMetrics.playerDetectionRate,
   };
-
-  const shotAccuracy = matchId ? null : ((data.successfulShots / data.totalShots) * 100).toFixed(1);
 
   const teamClassificationRate = realStats?.player_stats.length
     ? Math.round(
@@ -1082,8 +1320,6 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     });
   }, [densityCloudPoints]);
 
-  const teamACount = realStats?.player_stats.filter(p => p.team === 'A').length ?? null;
-  const teamBCount = realStats?.player_stats.filter(p => p.team === 'B').length ?? null;
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -1131,68 +1367,6 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
         </Badge>
       </motion.div>
 
-      {/* Key Metrics */}
-      <motion.div 
-        className="grid grid-cols-1 md:grid-cols-4 gap-4"
-        variants={containerVariants}
-      >
-        <motion.div variants={itemVariants}>
-          <Card className="p-6 hover:shadow-xl transition-all border-2 border-transparent hover:border-sky-400 bg-gradient-to-br from-sky-50 to-white">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-gradient-to-br from-sky-500 to-blue-700 rounded-xl shadow-lg">
-                <Camera className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600 font-medium">Frames extrahiert</p>
-                <p className="text-3xl font-bold text-sky-600">{display.framesExtracted.toLocaleString()}</p>
-              </div>
-            </div>
-          </Card>
-        </motion.div>
-
-        <motion.div variants={itemVariants}>
-          <Card className="p-6 hover:shadow-xl transition-all border-2 border-transparent hover:border-blue-400 bg-gradient-to-br from-blue-50 to-white">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-gradient-to-br from-blue-600 to-blue-900 rounded-xl shadow-lg">
-                <Users className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600 font-medium">Spieler erkannt</p>
-                <p className="text-3xl font-bold text-blue-700">{display.playersDetected ?? '–'}</p>
-              </div>
-            </div>
-          </Card>
-        </motion.div>
-
-        <motion.div variants={itemVariants}>
-          <Card className="p-6 hover:shadow-xl transition-all border-2 border-transparent hover:border-orange-400 bg-gradient-to-br from-orange-50 to-white">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-gradient-to-br from-orange-500 to-orange-700 rounded-xl shadow-lg">
-                <Target className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600 font-medium">Ball-Detektion</p>
-                <p className="text-3xl font-bold text-orange-600">{display.ballDetectionRate !== null ? `${display.ballDetectionRate}%` : '–'}</p>
-              </div>
-            </div>
-          </Card>
-        </motion.div>
-
-        <motion.div variants={itemVariants}>
-          <Card className="p-6 hover:shadow-xl transition-all border-2 border-transparent hover:border-green-400 bg-gradient-to-br from-green-50 to-white">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-gradient-to-br from-green-500 to-green-700 rounded-xl shadow-lg">
-                <TrendingUp className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600 font-medium">Trefferquote</p>
-                <p className="text-3xl font-bold text-green-600">{shotAccuracy !== null ? `${shotAccuracy}%` : '–'}</p>
-              </div>
-            </div>
-          </Card>
-        </motion.div>
-      </motion.div>
-
       {/* Scoreboard & Goal Timeline */}
       <motion.div variants={itemVariants}>
         <ScoreboardCard matchId={matchId} teamAName={teamAName} teamBName={teamBName} />
@@ -1216,7 +1390,6 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   textClassName="font-semibold text-gray-900"
                 />
               </div>
-              {teamACount !== null && <Badge className="bg-red-500">{teamACount} Spieler</Badge>}
             </div>
             <div className="flex items-center justify-between p-3 bg-blue-50 rounded-lg border-2 border-blue-200">
               <div className="flex items-center gap-3">
@@ -1228,7 +1401,6 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   textClassName="font-semibold text-gray-900"
                 />
               </div>
-              {teamBCount !== null && <Badge className="bg-blue-500">{teamBCount} Spieler</Badge>}
             </div>
           </div>
         </Card>
@@ -1266,12 +1438,8 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
 
       {/* Detailed Analysis Tabs */}
       <motion.div variants={itemVariants}>
-        <Tabs defaultValue="quality" className="w-full">
-          <TabsList className="grid w-full grid-cols-7 bg-gradient-to-r from-blue-100 to-orange-100 p-1 rounded-xl">
-            <TabsTrigger value="quality" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
-              <CheckCircle2 className="w-4 h-4 mr-2" />
-              Qualität
-            </TabsTrigger>
+        <Tabs defaultValue="formations" className="w-full">
+          <TabsList className={`grid w-full ${showOutputVideoTab ? 'grid-cols-7' : 'grid-cols-6'} bg-gradient-to-r from-blue-100 to-orange-100 p-1 rounded-xl`}>
             <TabsTrigger value="formations" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
               <Shield className="w-4 h-4 mr-2" />
               Abwehr
@@ -1292,9 +1460,15 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
               <MapPin className="w-4 h-4 mr-2" />
               Heatmap
             </TabsTrigger>
-            <TabsTrigger value="output" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
-              <Video className="w-4 h-4 mr-2" />
-              Output Video
+            {showOutputVideoTab && (
+              <TabsTrigger value="output" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
+                <Video className="w-4 h-4 mr-2" />
+                Output Video
+              </TabsTrigger>
+            )}
+            <TabsTrigger value="quality" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
+              <CheckCircle2 className="w-4 h-4 mr-2" />
+              Qualität
             </TabsTrigger>
           </TabsList>
 
@@ -1661,41 +1835,116 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
           <TabsContent value="offense" className="mt-6">
             <Card className="shadow-xl border-2 border-orange-200">
               <div className="p-8">
-                <h3 className="text-2xl font-bold mb-6 flex items-center gap-2">
-                  <Play className="w-6 h-6 text-orange-600" />
-                  Offensive Spielzüge (Regelbasierte Erkennung)
-                </h3>
-                <div className="space-y-4">
-                  {data.offensivePlays.map((play, index) => (
-                    <motion.div
-                      key={index}
-                      className="p-5 rounded-xl border-2 border-orange-200 bg-gradient-to-r from-orange-50 to-white hover:shadow-lg transition-all"
-                      initial={{ opacity: 0, x: -20 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: index * 0.1 }}
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <h4 className="text-xl font-bold text-orange-700 mb-2">{play.play}</h4>
-                          <div className="flex gap-4">
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm text-gray-600">Häufigkeit:</span>
-                              <Badge className="bg-orange-600">{play.frequency}x</Badge>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm text-gray-600">Erfolgsquote:</span>
-                              <Badge className="bg-green-600">{play.successRate}%</Badge>
-                            </div>
-                          </div>
+                {matchId && selectedPlayType ? (
+                  <PlayScenesView
+                    matchId={matchId}
+                    playType={selectedPlayType}
+                    teamNames={{ A: displayTeamAName, B: displayTeamBName }}
+                    onBack={() => setSelectedPlayType(null)}
+                  />
+                ) : (
+                  <>
+                    <h3 className="text-2xl font-bold mb-6 flex items-center gap-2">
+                      <Play className="w-6 h-6 text-orange-600" />
+                      Offensive Spielzüge (Regelbasierte Erkennung)
+                    </h3>
+                    {matchId ? (
+                      playSummary === null ? (
+                        <div className="flex justify-center py-12">
+                          <Loader2 className="w-8 h-8 animate-spin text-orange-600" />
                         </div>
-                        <div className="text-right">
-                          <div className="text-4xl font-bold text-orange-600">{play.frequency}</div>
-                          <div className="text-sm text-gray-500">Gesamt</div>
+                      ) : playSummary.length === 0 ? (
+                        <div className="flex flex-col items-center py-16 text-gray-500">
+                          <Play className="w-12 h-12 mb-4 opacity-30" />
+                          <p className="text-lg font-medium">Keine Spielzüge erkannt</p>
+                          <p className="text-sm mt-2">
+                            Führe <code className="bg-gray-100 px-1 rounded">wels-plays {matchId}</code> aus, um die Spielzugerkennung zu starten.
+                          </p>
                         </div>
+                      ) : (
+                        <div className="space-y-4">
+                          {Object.entries(PLAY_TYPE_META).map(([type, meta], index) => {
+                            const rows = playSummary.filter(s => s.play_type === type);
+                            if (rows.length === 0) return null;
+                            const total = rows.reduce((sum, r) => sum + r.count, 0);
+                            const countA = rows.find(r => r.team === 'A')?.count ?? 0;
+                            const countB = rows.find(r => r.team === 'B')?.count ?? 0;
+                            // Attack success rate aggregated over both teams for this play type.
+                            // Only meaningful when scoreboard data attributed outcomes to attacks.
+                            const rated = rows.reduce((sum, r) => sum + (r.attacks_rated ?? 0), 0);
+                            const goals = rows.reduce((sum, r) => sum + (r.attacks_goal ?? 0), 0);
+                            const successRate = rated > 0 ? Math.round((goals / rated) * 100) : null;
+                            return (
+                              <motion.div
+                                key={type}
+                                className="p-5 rounded-xl border-2 border-orange-200 bg-gradient-to-r from-orange-50 to-white hover:shadow-lg transition-all cursor-pointer"
+                                initial={{ opacity: 0, x: -20 }}
+                                animate={{ opacity: 1, x: 0 }}
+                                transition={{ delay: index * 0.1 }}
+                                onClick={() => setSelectedPlayType(type)}
+                              >
+                                <div className="flex items-center justify-between">
+                                  <div className="flex-1">
+                                    <h4 className="text-xl font-bold text-orange-700 mb-1">{meta.label}</h4>
+                                    <p className="text-sm text-gray-500 mb-2">{meta.description}</p>
+                                    <div className="flex gap-3 flex-wrap">
+                                      <Badge className="bg-red-600">{displayTeamAName}: {countA}x</Badge>
+                                      <Badge className="bg-blue-600">{displayTeamBName}: {countB}x</Badge>
+                                      {successRate !== null && (
+                                        <Badge className="bg-green-600">
+                                          {successRate}% erfolgreich ({goals}/{rated} Angriffe → Tor)
+                                        </Badge>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="text-right flex items-center gap-4">
+                                    <div>
+                                      <div className="text-4xl font-bold text-orange-600">{total}</div>
+                                      <div className="text-sm text-gray-500">Szenen ansehen</div>
+                                    </div>
+                                    <ChevronDown className="w-5 h-5 text-orange-400 -rotate-90" />
+                                  </div>
+                                </div>
+                              </motion.div>
+                            );
+                          })}
+                        </div>
+                      )
+                    ) : (
+                      <div className="space-y-4">
+                        {data.offensivePlays.map((play, index) => (
+                          <motion.div
+                            key={index}
+                            className="p-5 rounded-xl border-2 border-orange-200 bg-gradient-to-r from-orange-50 to-white hover:shadow-lg transition-all"
+                            initial={{ opacity: 0, x: -20 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            transition={{ delay: index * 0.1 }}
+                          >
+                            <div className="flex items-center justify-between">
+                              <div className="flex-1">
+                                <h4 className="text-xl font-bold text-orange-700 mb-2">{play.play}</h4>
+                                <div className="flex gap-4">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-sm text-gray-600">Häufigkeit:</span>
+                                    <Badge className="bg-orange-600">{play.frequency}x</Badge>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-sm text-gray-600">Erfolgsquote:</span>
+                                    <Badge className="bg-green-600">{play.successRate}%</Badge>
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <div className="text-4xl font-bold text-orange-600">{play.frequency}</div>
+                                <div className="text-sm text-gray-500">Gesamt</div>
+                              </div>
+                            </div>
+                          </motion.div>
+                        ))}
                       </div>
-                    </motion.div>
-                  ))}
-                </div>
+                    )}
+                  </>
+                )}
               </div>
             </Card>
           </TabsContent>
@@ -2616,13 +2865,17 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
             )}
           </TabsContent>
 
-          <TabsContent value="output" className="mt-6">
-            <OutputVideoTab
-              matchId={matchId}
-              teamAName={displayTeamAName}
-              teamBName={displayTeamBName}
-            />
-          </TabsContent>
+          {showOutputVideoTab && (
+            <TabsContent value="output" className="mt-6">
+              <OutputVideoTab
+                matchId={matchId}
+                teamAName={displayTeamAName}
+                teamBName={displayTeamBName}
+                status={outputVideoStatus}
+                videoPath={outputVideoPath}
+              />
+            </TabsContent>
+          )}
         </Tabs>
       </motion.div>
     </motion.div>

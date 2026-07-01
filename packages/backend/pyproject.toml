@@ -42,8 +42,5 @@ markers = [
 
 [dependency-groups]
 dev = [
-    "mkdocs>=1.6.1",
-    "mkdocs-material>=9.7.6",
-    "mkdocstrings[python]>=1.0.3",
     "ty>=0.0.25",
 ]

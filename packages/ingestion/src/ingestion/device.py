@@ -46,3 +46,20 @@ def resolve_device(requested: str) -> str:
     else:
         logger.info("No CUDA GPU detected; using cpu")
     return "cpu"
+
+
+def yolo_precision_kwargs(half: bool) -> dict[str, object]:
+    """Return the YOLO predict/track keyword for FP16 inference, matching the
+    installed ultralytics API.
+    """
+    if not half:
+        return {}
+    try:
+        import ultralytics
+
+        major, minor = (int(part) for part in ultralytics.__version__.split(".")[:2])
+        if (major, minor) >= (8, 4):
+            return {"quantize": 16}
+    except (ImportError, ValueError, AttributeError):
+        pass
+    return {"half": True}

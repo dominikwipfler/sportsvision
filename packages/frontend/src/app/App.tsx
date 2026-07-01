@@ -307,15 +307,6 @@ function App() {
               <VideoUpload onVideoUpload={handleVideoUpload} />
             </motion.div>
 
-            {/* Technology Note */}
-            <motion.div
-              className="text-center mt-8 text-sm text-gray-500 max-w-xl"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.8, delay: 0.6 }}
-            >
-              <p>Powered by OpenCV, HDBSCAN Clustering & Deep Learning</p>
-            </motion.div>
           </div>
         )}
 

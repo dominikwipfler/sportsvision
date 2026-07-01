@@ -10,6 +10,13 @@ services:
     volumes:
       # Persist uploaded videos and DuckDB data between container restarts
       - wels-data:/app/data
+      # Use the host's detection models if present. This bind-mount overlays the
+      # named volume at the models subpath, so models living in the repo's
+      # data/input/models/ are visible inside the container WITHOUT needing the
+      # Google Drive download. Read-only: the host is the source of truth.
+      # If this directory is empty on the host, the Drive download (below) still
+      # acts as a fallback.
+      - ./data/input/models:/app/data/input/models:ro
       # Google Drive credentials for model download.
       # Place credentials.json + token.json in a credentials/ directory next to
       # this file.  Generate token.json locally first:
