@@ -210,6 +210,13 @@ class IngestionOrchestrator:
             stride,
             processed,
         )
+        # Sample the scoreboard at a fixed wall-clock cadence (independent of
+        # frame_stride, which otherwise made the modulo trigger fire on an
+        # irregular subset of frames) and start with a clean ROI cache so a ROI
+        # detected for a previous match never leaks into this one.
+        _scoreboard_mod.reset_roi_cache()
+        scoreboard_interval_sec = 1.0
+        next_scoreboard_ts = 0.0
         with FrameWriter(conn, match_id) as writer:
             for vf in iter_frames(video_path, stride=stride):
                 frame_state = self._process_frame(vf.frame, vf.frame_id, vf.timestamp_s)
@@ -217,7 +224,8 @@ class IngestionOrchestrator:
                 if video_writer is not None and annotator is not None:
                     video_writer.write(annotator.annotate(vf.frame, frame_state))
 
-                if _scoreboard_mod.AVAILABLE and vf.frame_id % 30 == 0:
+                if _scoreboard_mod.AVAILABLE and vf.timestamp_s >= next_scoreboard_ts:
+                    next_scoreboard_ts = vf.timestamp_s + scoreboard_interval_sec
                     reading = _scoreboard_mod.extract_scoreboard(
                         vf.frame, vf.frame_id, vf.timestamp_s
                     )
