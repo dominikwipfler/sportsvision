@@ -1314,8 +1314,6 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
     });
   }, [densityCloudPoints]);
 
-  const teamACount = realStats?.player_stats.filter(p => p.team === 'A').length ?? null;
-  const teamBCount = realStats?.player_stats.filter(p => p.team === 'B').length ?? null;
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -1448,7 +1446,6 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   textClassName="font-semibold text-gray-900"
                 />
               </div>
-              {teamACount !== null && <Badge className="bg-red-500">{teamACount} Spieler</Badge>}
             </div>
             <div className="flex items-center justify-between p-3 bg-blue-50 rounded-lg border-2 border-blue-200">
               <div className="flex items-center gap-3">
@@ -1460,7 +1457,6 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                   textClassName="font-semibold text-gray-900"
                 />
               </div>
-              {teamBCount !== null && <Badge className="bg-blue-500">{teamBCount} Spieler</Badge>}
             </div>
           </div>
         </Card>
