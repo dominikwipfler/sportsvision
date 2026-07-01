@@ -642,26 +642,20 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
                   </div>
                 )}
 
-                {match.status === 'done' && (
-                  <div className="mt-4 flex items-center justify-center text-sm text-sky-600 group-hover:text-sky-700 font-medium">
-                    Analyse öffnen →
+                {/* Footer: action / status on the left, delete on the right */}
+                <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+                  <div className="text-sm font-medium">
+                    {match.status === 'done' && (
+                      <span className="text-sky-600 group-hover:text-sky-700">Analyse öffnen →</span>
+                    )}
+                    {match.status === 'processing' && (
+                      <span className="text-amber-600">Pipeline läuft…</span>
+                    )}
+                    {match.status === 'failed' && (
+                      <span className="text-red-600">Verarbeitung fehlgeschlagen</span>
+                    )}
                   </div>
-                )}
 
-                {match.status === 'processing' && (
-                  <div className="mt-3 pt-3 border-t border-gray-100 text-center text-sm text-amber-600">
-                    Pipeline läuft…
-                  </div>
-                )}
-
-                {match.status === 'failed' && (
-                  <div className="mt-3 pt-3 border-t border-gray-100 text-center text-sm text-red-600">
-                    Verarbeitung fehlgeschlagen
-                  </div>
-                )}
-
-                {/* Delete */}
-                <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-end">
                   {confirmDeleteId === match.id ? (
                     <span className="flex items-center gap-2 text-sm" onClick={e => e.stopPropagation()}>
                       <span className="text-gray-600">Wirklich löschen?</span>
@@ -679,7 +673,7 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
                       onClick={e => handleDelete(match.id, e)}
                       disabled={deletingId === match.id}
                       title="Match löschen"
-                      className="p-1.5 rounded-lg text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-40"
+                      className="p-1.5 rounded-lg text-gray-600 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
