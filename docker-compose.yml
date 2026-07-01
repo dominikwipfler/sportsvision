@@ -13,10 +13,12 @@ services:
       # Use the host's detection models if present. This bind-mount overlays the
       # named volume at the models subpath, so models living in the repo's
       # data/input/models/ are visible inside the container WITHOUT needing the
-      # Google Drive download. Read-only: the host is the source of truth.
-      # If this directory is empty on the host, the Drive download (below) still
-      # acts as a fallback.
-      - ./data/input/models:/app/data/input/models:ro
+      # Google Drive download. The host is the source of truth when populated.
+      # If this directory is empty on the host, the container's startup script
+      # downloads the models from Google Drive into this mount (persisted on the
+      # host). Must be writable for that fallback to work; overwrite=False keeps
+      # existing host models from being clobbered.
+      - ./data/input/models:/app/data/input/models
       # Google Drive credentials for model download.
       # Place credentials.json + token.json in a credentials/ directory next to
       # this file.  Generate token.json locally first:
