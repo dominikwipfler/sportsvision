@@ -1,4 +1,4 @@
-import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X, ChevronDown, ChevronUp, ArrowLeft, Crosshair } from 'lucide-react';
+import { Users, Activity, Target, MapPin, Clock, Award, Zap, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X, ChevronDown, ChevronUp, ArrowLeft, Crosshair } from 'lucide-react';
 import { Card } from './ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
@@ -1105,16 +1105,11 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   // When a real matchId is present, show real values or "–"; never show misleading mock numbers.
   const hasReal = realStats !== null;
   const display = {
-    framesExtracted:    hasReal ? realStats!.total_frames    : data.framesExtracted,
     duration:           hasReal ? realStats!.duration_seconds : data.duration,
-    playersDetected:    hasReal ? realStats!.players_detected : (matchId ? null : data.playersDetected),
-    ballDetectionRate:  hasReal ? realStats!.ball_detection_rate : (matchId ? null : data.ballDetectionRate),
     possessionA: hasPossession ? realStats!.possession_a : data.possession.teamA,
     possessionB: hasPossession ? realStats!.possession_b : data.possession.teamB,
     playerDetectionRate: hasReal ? realStats!.player_detection_rate : data.qualityMetrics.playerDetectionRate,
   };
-
-  const shotAccuracy = matchId ? null : ((data.successfulShots / data.totalShots) * 100).toFixed(1);
 
   const teamClassificationRate = realStats?.player_stats.length
     ? Math.round(
@@ -1370,68 +1365,6 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
           <Clock className="w-4 h-4 mr-2" />
           {formatDuration(display.duration)}
         </Badge>
-      </motion.div>
-
-      {/* Key Metrics */}
-      <motion.div 
-        className="grid grid-cols-1 md:grid-cols-4 gap-4"
-        variants={containerVariants}
-      >
-        <motion.div variants={itemVariants}>
-          <Card className="p-6 hover:shadow-xl transition-all border-2 border-transparent hover:border-sky-400 bg-gradient-to-br from-sky-50 to-white">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-gradient-to-br from-sky-500 to-blue-700 rounded-xl shadow-lg">
-                <Camera className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600 font-medium">Frames extrahiert</p>
-                <p className="text-3xl font-bold text-sky-600">{display.framesExtracted.toLocaleString()}</p>
-              </div>
-            </div>
-          </Card>
-        </motion.div>
-
-        <motion.div variants={itemVariants}>
-          <Card className="p-6 hover:shadow-xl transition-all border-2 border-transparent hover:border-blue-400 bg-gradient-to-br from-blue-50 to-white">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-gradient-to-br from-blue-600 to-blue-900 rounded-xl shadow-lg">
-                <Users className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600 font-medium">Spieler erkannt</p>
-                <p className="text-3xl font-bold text-blue-700">{display.playersDetected ?? '–'}</p>
-              </div>
-            </div>
-          </Card>
-        </motion.div>
-
-        <motion.div variants={itemVariants}>
-          <Card className="p-6 hover:shadow-xl transition-all border-2 border-transparent hover:border-orange-400 bg-gradient-to-br from-orange-50 to-white">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-gradient-to-br from-orange-500 to-orange-700 rounded-xl shadow-lg">
-                <Target className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600 font-medium">Ball-Detektion</p>
-                <p className="text-3xl font-bold text-orange-600">{display.ballDetectionRate !== null ? `${display.ballDetectionRate}%` : '–'}</p>
-              </div>
-            </div>
-          </Card>
-        </motion.div>
-
-        <motion.div variants={itemVariants}>
-          <Card className="p-6 hover:shadow-xl transition-all border-2 border-transparent hover:border-green-400 bg-gradient-to-br from-green-50 to-white">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-gradient-to-br from-green-500 to-green-700 rounded-xl shadow-lg">
-                <TrendingUp className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600 font-medium">Trefferquote</p>
-                <p className="text-3xl font-bold text-green-600">{shotAccuracy !== null ? `${shotAccuracy}%` : '–'}</p>
-              </div>
-            </div>
-          </Card>
-        </motion.div>
       </motion.div>
 
       {/* Scoreboard & Goal Timeline */}
