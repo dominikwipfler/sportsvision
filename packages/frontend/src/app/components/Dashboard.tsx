@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pencil, X, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
 import logoImg from '../../imports/Logo.png';
-import { fetchMatches, fetchMatchStats, fetchLatestScore, fetchGoals, patchMatch, deleteMatch, GoalEvent, MatchMeta, MatchStatus } from './api';
+import { fetchMatches, fetchLatestScore, patchMatch, deleteMatch, MatchMeta, MatchStatus } from './api';
 import { ModelQualityDialog } from './ModelQualityDialog';
 
 
@@ -19,17 +19,13 @@ type DashboardMatch = {
   date: string;
   duration: string;
   status: MatchStatus;
-  playersDetected: number;
-  totalShots: number;
-  successRate: number;
   thumbnail: string;
   teams: {
     teamA: string;
     teamB: string;
     score: string;
   };
-  scoreLatest: { home: number | null; away: number | null; time: string } | null;
-  goals: GoalEvent[] | null;
+  scoreLatest: { home: number | null; away: number | null } | null;
 };
 
 function withTeamNameFallback(name: string | undefined, fallback: 'Team A' | 'Team B'): string {
@@ -50,13 +46,9 @@ function mapApiMatchToDashboard(m: MatchMeta): DashboardMatch {
     date: m.date || '',
     duration: m.duration || '',
     status: m.status,
-    playersDetected: 0,
-    totalShots: 0,
-    successRate: 0,
     thumbnail: `${import.meta.env.VITE_BACKEND_URL || ''}/api/v1/matches/${m.match_id}/thumbnail`,
     teams: { teamA: m.team_a_name || '', teamB: m.team_b_name || '', score: '' },
     scoreLatest: null,
-    goals: null,
   };
 }
 
@@ -251,42 +243,30 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const statsCache = useRef<Map<string, number>>(new Map());
-  const scoreCache = useRef<Map<string, { home: number | null; away: number | null; time: string } | null>>(new Map());
-  const goalsCache = useRef<Map<string, GoalEvent[]>>(new Map());
+  const scoreCache = useRef<Map<string, { home: number | null; away: number | null } | null>>(new Map());
 
   const loadMatches = useCallback(async (): Promise<DashboardMatch[]> => {
     const apiMatches = await fetchMatches();
 
     const newDone = apiMatches.filter(
-      m => m.status === 'done' && !statsCache.current.has(m.match_id)
+      m => m.status === 'done' && !scoreCache.current.has(m.match_id)
     );
     await Promise.allSettled(
       newDone.map(async m => {
-        const [stats, latest, goals] = await Promise.all([
-          fetchMatchStats(m.match_id),
-          fetchLatestScore(m.match_id),
-          fetchGoals(m.match_id),
-        ]);
-        if (stats) statsCache.current.set(m.match_id, stats.players_detected);
+        const latest = await fetchLatestScore(m.match_id);
         scoreCache.current.set(
           m.match_id,
-          latest ? { home: latest.score_home, away: latest.score_away, time: latest.game_time } : null,
+          latest ? { home: latest.score_home, away: latest.score_away } : null,
         );
-        goalsCache.current.set(m.match_id, goals);
       })
     );
 
     return apiMatches.map(m => {
       const base = mapApiMatchToDashboard(m);
-      const players = statsCache.current.get(m.match_id);
       const score = scoreCache.current.get(m.match_id);
-      const goals = goalsCache.current.get(m.match_id);
       return {
         ...base,
-        playersDetected: players !== undefined ? players : base.playersDetected,
         scoreLatest: score !== undefined ? score : null,
-        goals: goals ?? null,
       };
     });
   }, []);
@@ -630,65 +610,31 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
                 </div>
 
                 {match.scoreLatest && (
-                  <div className="mt-2 flex items-center justify-center gap-3 py-1.5 px-3 bg-gray-50 rounded-lg">
+                  <div className="mt-2 flex items-center justify-center gap-2 py-1.5 px-3 bg-gray-50 rounded-lg">
                     <span className="text-lg font-bold text-gray-900 tabular-nums">
                       {match.scoreLatest.home ?? '–'}
                     </span>
-                    <span className="text-xs text-gray-400 font-medium">:{match.scoreLatest.time}</span>
+                    <span className="text-gray-400 font-medium">:</span>
                     <span className="text-lg font-bold text-gray-900 tabular-nums">
                       {match.scoreLatest.away ?? '–'}
                     </span>
                   </div>
                 )}
 
-                {match.goals && match.goals.length > 0 && (
-                  <div className="mt-2 space-y-0.5">
-                    {match.goals.slice(0, 6).map((g, i) => (
-                      <div key={i} className="flex items-center gap-2 text-xs">
-                        <span className={`w-2 h-2 rounded-full shrink-0 ${g.team === 'home' ? 'bg-red-500' : 'bg-blue-500'}`} />
-                        <span className="tabular-nums text-gray-400 w-10 shrink-0">{g.game_time ?? '–:–'}</span>
-                        <span className="text-gray-600">{g.team === 'home' ? (match.teams.teamA || 'Heim') : (match.teams.teamB || 'Gast')}</span>
-                        <span className="ml-auto tabular-nums font-semibold text-gray-800">{g.score_home}:{g.score_away}</span>
-                      </div>
-                    ))}
-                    {match.goals.length > 6 && (
-                      <p className="text-xs text-gray-400 text-center pt-0.5">… und {match.goals.length - 6} weitere</p>
+                {/* Footer: action / status on the left, delete on the right */}
+                <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+                  <div className="text-sm font-medium">
+                    {match.status === 'done' && (
+                      <span className="text-sky-600 group-hover:text-sky-700">Analyse öffnen →</span>
+                    )}
+                    {match.status === 'processing' && (
+                      <span className="text-amber-600">Pipeline läuft…</span>
+                    )}
+                    {match.status === 'failed' && (
+                      <span className="text-red-600">Verarbeitung fehlgeschlagen</span>
                     )}
                   </div>
-                )}
 
-                {match.status === 'done' && (
-                  <>
-                    <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between">
-                      <span className="text-xs text-gray-500">Erkannte Spieler-Tracks</span>
-                      <span
-                        className="text-sm font-semibold text-gray-900"
-                        title="Verfolgte Tracking-Segmente – durch Kameraschnitte und Verdeckungen meist mehr als die Anzahl realer Spieler."
-                      >
-                        {match.playersDetected}
-                      </span>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-center text-sm text-sky-600 group-hover:text-sky-700 font-medium">
-                      Analyse öffnen →
-                    </div>
-                  </>
-                )}
-
-                {match.status === 'processing' && (
-                  <div className="mt-3 pt-3 border-t border-gray-100 text-center text-sm text-amber-600">
-                    Pipeline läuft…
-                  </div>
-                )}
-
-                {match.status === 'failed' && (
-                  <div className="mt-3 pt-3 border-t border-gray-100 text-center text-sm text-red-600">
-                    Verarbeitung fehlgeschlagen
-                  </div>
-                )}
-
-                {/* Delete */}
-                <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-end">
                   {confirmDeleteId === match.id ? (
                     <span className="flex items-center gap-2 text-sm" onClick={e => e.stopPropagation()}>
                       <span className="text-gray-600">Wirklich löschen?</span>
@@ -706,7 +652,7 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
                       onClick={e => handleDelete(match.id, e)}
                       disabled={deletingId === match.id}
                       title="Match löschen"
-                      className="p-1.5 rounded-lg text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-40"
+                      className="p-1.5 rounded-lg text-gray-600 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -721,14 +667,6 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
       </motion.div>
 
       {/* Technology Footer */}
-      <motion.div
-        className="text-center mt-12 text-sm text-gray-500"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.8, delay: 0.8 }}
-      >
-        <p>Powered by OpenCV, HDBSCAN Clustering & Deep Learning</p>
-      </motion.div>
     </div>
   );
 };

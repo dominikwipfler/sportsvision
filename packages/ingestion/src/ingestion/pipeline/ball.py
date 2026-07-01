@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 
+from ingestion.device import yolo_precision_kwargs
 from ingestion.types import BoundingBox, Detection
 
 try:
@@ -45,6 +46,7 @@ class BallDetector:
         self._imgsz = imgsz
         # FP16 only makes sense on CUDA; ultralytics raises if half=True on CPU
         self._half = half and device != "cpu"
+        self._precision = yolo_precision_kwargs(self._half)
 
     def detect(self, frame: np.ndarray) -> Detection | None:  # type: ignore[type-arg]
         """
@@ -60,8 +62,8 @@ class BallDetector:
             max_det=1,
             device=self._device,
             imgsz=self._imgsz,
-            half=self._half,
             verbose=False,
+            **self._precision,
         )
         for r in results:
             if r.boxes is None or len(r.boxes) == 0:

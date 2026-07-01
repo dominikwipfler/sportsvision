@@ -85,7 +85,6 @@ wels-monorepo/
 │   │   └── models/       # YOLO weights + trained checkpoints
 │   └── output/
 │       └── duckdb/       # matches.duckdb lives here
-├── docs/                 # MkDocs documentation
 ├── .moon/                # Moon workspace config
 ├── .github/
 │   ├── workflows/tests.yml      # CI: lint + typecheck + test (all 4 packages)
@@ -118,7 +117,6 @@ wels-monorepo/
 | Python type checker | **ty** (all rules as errors) |
 | Frontend type checker | **tsc** (`tsc -b --noEmit`, strict) |
 | Test framework (Python) | pytest + pytest-asyncio |
-| Docs | MkDocs Material |
 | CI | GitHub Actions |
 
 ## Common Commands
@@ -128,11 +126,10 @@ wels-monorepo/
 make setup          # venvs (Python), pnpm install (frontend), moon, pre-commit hooks
 
 # Development
-make dev            # backend + frontend + docs (parallel)
+make dev            # backend + frontend (parallel)
 make run-backend    # → http://localhost:8000
 make run-frontend   # → http://localhost:3000 (Vite dev server)
 make build-frontend # production build to packages/frontend/dist/
-make docs           # → http://localhost:8080
 
 # Code quality
 make lint           # ruff (Python) + eslint (frontend)

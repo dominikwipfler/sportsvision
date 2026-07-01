@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 
+from ingestion.device import yolo_precision_kwargs
 from ingestion.types import BoundingBox, Detection
 
 # Use our custom BoT-SORT config (sparseOptFlow GMC, track_buffer=60, ReID) when
@@ -53,6 +54,7 @@ class PersonDetector:
         self._imgsz = imgsz
         # FP16 only makes sense on CUDA; ultralytics raises if half=True on CPU
         self._half = half and device != "cpu"
+        self._precision = yolo_precision_kwargs(self._half)
 
     def detect(self, frame: np.ndarray) -> list[Detection]:  # type: ignore[type-arg]
         """
@@ -65,10 +67,10 @@ class PersonDetector:
             frame,
             conf=self._confidence,
             imgsz=self._imgsz,
-            half=self._half,
             persist=True,
             tracker=_TRACKER_YAML,
             verbose=False,
+            **self._precision,
         )
         detections: list[Detection] = []
         for r in results:
