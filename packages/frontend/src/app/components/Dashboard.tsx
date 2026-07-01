@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pencil, X, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
 import logoImg from '../../imports/Logo.png';
-import { fetchMatches, fetchMatchStats, fetchLatestScore, fetchGoals, patchMatch, deleteMatch, GoalEvent, MatchMeta, MatchStatus } from './api';
+import { fetchMatches, fetchLatestScore, fetchGoals, patchMatch, deleteMatch, GoalEvent, MatchMeta, MatchStatus } from './api';
 
 
 interface DashboardProps {
@@ -18,9 +18,6 @@ type DashboardMatch = {
   date: string;
   duration: string;
   status: MatchStatus;
-  playersDetected: number;
-  totalShots: number;
-  successRate: number;
   thumbnail: string;
   teams: {
     teamA: string;
@@ -49,9 +46,6 @@ function mapApiMatchToDashboard(m: MatchMeta): DashboardMatch {
     date: m.date || '',
     duration: m.duration || '',
     status: m.status,
-    playersDetected: 0,
-    totalShots: 0,
-    successRate: 0,
     thumbnail: `${import.meta.env.VITE_BACKEND_URL || ''}/api/v1/matches/${m.match_id}/thumbnail`,
     teams: { teamA: m.team_a_name || '', teamB: m.team_b_name || '', score: '' },
     scoreLatest: null,
@@ -250,7 +244,6 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const statsCache = useRef<Map<string, number>>(new Map());
   const scoreCache = useRef<Map<string, { home: number | null; away: number | null; time: string } | null>>(new Map());
   const goalsCache = useRef<Map<string, GoalEvent[]>>(new Map());
 
@@ -258,16 +251,14 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
     const apiMatches = await fetchMatches();
 
     const newDone = apiMatches.filter(
-      m => m.status === 'done' && !statsCache.current.has(m.match_id)
+      m => m.status === 'done' && !scoreCache.current.has(m.match_id)
     );
     await Promise.allSettled(
       newDone.map(async m => {
-        const [stats, latest, goals] = await Promise.all([
-          fetchMatchStats(m.match_id),
+        const [latest, goals] = await Promise.all([
           fetchLatestScore(m.match_id),
           fetchGoals(m.match_id),
         ]);
-        if (stats) statsCache.current.set(m.match_id, stats.players_detected);
         scoreCache.current.set(
           m.match_id,
           latest ? { home: latest.score_home, away: latest.score_away, time: latest.game_time } : null,
@@ -278,12 +269,10 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
 
     return apiMatches.map(m => {
       const base = mapApiMatchToDashboard(m);
-      const players = statsCache.current.get(m.match_id);
       const score = scoreCache.current.get(m.match_id);
       const goals = goalsCache.current.get(m.match_id);
       return {
         ...base,
-        playersDetected: players !== undefined ? players : base.playersDetected,
         scoreLatest: score !== undefined ? score : null,
         goals: goals ?? null,
       };
@@ -654,26 +643,9 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
                 )}
 
                 {match.status === 'done' && (
-                  <>
-                    <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-gray-100">
-                      <div className="text-center">
-                        <p className="text-xs text-gray-500">Spieler</p>
-                        <p className="text-sm font-semibold text-gray-900">{match.playersDetected}</p>
-                      </div>
-                      <div className="text-center">
-                        <p className="text-xs text-gray-500">Würfe</p>
-                        <p className="text-sm font-semibold text-gray-900">{match.totalShots}</p>
-                      </div>
-                      <div className="text-center">
-                        <p className="text-xs text-gray-500">Quote</p>
-                        <p className="text-sm font-semibold text-green-600">{match.successRate}%</p>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-center text-sm text-sky-600 group-hover:text-sky-700 font-medium">
-                      Analyse öffnen →
-                    </div>
-                  </>
+                  <div className="mt-4 flex items-center justify-center text-sm text-sky-600 group-hover:text-sky-700 font-medium">
+                    Analyse öffnen →
+                  </div>
                 )}
 
                 {match.status === 'processing' && (
