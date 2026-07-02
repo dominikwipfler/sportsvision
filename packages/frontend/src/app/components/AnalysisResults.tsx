@@ -1,5 +1,6 @@
-import { Users, Activity, Target, MapPin, Clock, Award, Zap, Shield, Play, BarChart3, CheckCircle2, Video, Loader2, Pencil, Check, X, ChevronDown, ChevronUp, ArrowLeft, Crosshair } from 'lucide-react';
+import { Users, Activity, Target, TrendingUp, MapPin, Clock, Award, Zap, Camera, Shield, Play, BarChart3, Video, Loader2, Pencil, Check, X, ChevronDown, ChevronUp, ArrowLeft, Crosshair, GraduationCap } from 'lucide-react';
 import { Card } from './ui/card';
+import { DemoBadge, DemoBanner, InfoBanner } from './DataBadges';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
 import { Slider } from './ui/slider';
@@ -672,29 +673,50 @@ function PlayScenesView({
                   <>
                     <PlayEventField details={event.details} />
                     <ScenePlayer matchId={matchId} scene={event} />
-                    {/* Label loop: coach confirms or rejects the detection */}
-                    <div className="flex items-center gap-3 p-4 bg-orange-50/50 border-t border-orange-100">
-                      <span className="text-sm text-gray-600">Korrekt erkannt?</span>
-                      <button
-                        onClick={() => setVerdict(event.event_id, 'correct')}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border-2 transition-colors ${
-                          labels[event.event_id] === 'correct'
-                            ? 'bg-green-600 text-white border-green-600'
-                            : 'bg-white text-green-700 border-green-300 hover:border-green-500'
-                        }`}
-                      >
-                        <Check className="w-4 h-4" /> Richtig
-                      </button>
-                      <button
-                        onClick={() => setVerdict(event.event_id, 'wrong')}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border-2 transition-colors ${
-                          labels[event.event_id] === 'wrong'
-                            ? 'bg-gray-500 text-white border-gray-500'
-                            : 'bg-white text-gray-700 border-gray-300 hover:border-gray-500'
-                        }`}
-                      >
-                        <X className="w-4 h-4" /> Falsch
-                      </button>
+                    {/* Label loop: the coach confirms or corrects the detection. Each verdict
+                        is stored and later used as training data to improve play detection. */}
+                    <div className="p-5 bg-gradient-to-r from-orange-50 to-amber-50 border-t-2 border-orange-100">
+                      <div className="flex items-start gap-3 mb-4">
+                        <div className="p-2 rounded-lg bg-orange-100 shrink-0">
+                          <GraduationCap className="w-5 h-5 text-orange-700" />
+                        </div>
+                        <div>
+                          <h4 className="font-bold text-gray-900">Hat das System diesen Spielzug richtig erkannt?</h4>
+                          <p className="text-sm text-gray-600 mt-0.5">
+                            Ihre Bewertung wird <strong>gespeichert</strong> und dient als Trainingsdaten:
+                            Je mehr Szenen Sie bestätigen oder korrigieren, desto genauer erkennt das Modell
+                            Spielzüge in Zukunft.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          onClick={() => setVerdict(event.event_id, 'correct')}
+                          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold border-2 transition-colors ${
+                            labels[event.event_id] === 'correct'
+                              ? 'bg-green-600 text-white border-green-600 shadow'
+                              : 'bg-white text-green-700 border-green-300 hover:border-green-500'
+                          }`}
+                        >
+                          <Check className="w-4 h-4" /> Richtig erkannt
+                        </button>
+                        <button
+                          onClick={() => setVerdict(event.event_id, 'wrong')}
+                          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold border-2 transition-colors ${
+                            labels[event.event_id] === 'wrong'
+                              ? 'bg-red-600 text-white border-red-600 shadow'
+                              : 'bg-white text-red-700 border-red-300 hover:border-red-500'
+                          }`}
+                        >
+                          <X className="w-4 h-4" /> Falsch erkannt
+                        </button>
+                        {labels[event.event_id] != null && (
+                          <span className="flex items-center gap-1.5 text-sm font-medium text-green-700">
+                            <Check className="w-4 h-4" />
+                            Gespeichert – fließt ins Modelltraining ein
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </>
                 )}
@@ -1105,21 +1127,14 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
   // When a real matchId is present, show real values or "–"; never show misleading mock numbers.
   const hasReal = realStats !== null;
   const display = {
+    framesExtracted:    hasReal ? realStats!.total_frames    : data.framesExtracted,
     duration:           hasReal ? realStats!.duration_seconds : data.duration,
     possessionA: hasPossession ? realStats!.possession_a : data.possession.teamA,
     possessionB: hasPossession ? realStats!.possession_b : data.possession.teamB,
-    playerDetectionRate: hasReal ? realStats!.player_detection_rate : data.qualityMetrics.playerDetectionRate,
   };
 
-  const teamClassificationRate = realStats?.player_stats.length
-    ? Math.round(
-        (realStats.player_stats.filter(p => p.team === 'A' || p.team === 'B').length /
-          realStats.player_stats.length) * 100
-      )
-    : data.qualityMetrics.teamClassificationAccuracy;
-  const fieldDetectionRate = hasReal
-    ? realStats!.field_detection_rate
-    : data.qualityMetrics.fieldDetectionConfidence;
+  // Trefferquote and per-position shot data have no live source yet → demo only.
+  const shotAccuracy = matchId ? null : ((data.successfulShots / data.totalShots) * 100).toFixed(1);
 
   const heatmapLeft = realStats?.heatmap_left?.length ? realStats.heatmap_left : null;
   const heatmapRight = realStats?.heatmap_right?.length ? realStats.heatmap_right : null;
@@ -1367,6 +1382,43 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
         </Badge>
       </motion.div>
 
+      {/* Key Metrics */}
+      <motion.div
+        className="grid grid-cols-1 md:grid-cols-2 gap-4"
+        variants={containerVariants}
+      >
+        <motion.div variants={itemVariants}>
+          <Card className="p-6 hover:shadow-xl transition-all border-2 border-transparent hover:border-sky-400 bg-gradient-to-br from-sky-50 to-white">
+            <div className="flex items-center gap-4">
+              <div className="p-3 bg-gradient-to-br from-sky-500 to-blue-700 rounded-xl shadow-lg">
+                <Camera className="w-7 h-7 text-white" />
+              </div>
+              <div>
+                <p className="text-sm text-gray-600 font-medium">Frames extrahiert</p>
+                <p className="text-3xl font-bold text-sky-600">{display.framesExtracted.toLocaleString()}</p>
+              </div>
+            </div>
+          </Card>
+        </motion.div>
+
+        <motion.div variants={itemVariants}>
+          <Card className="p-6 hover:shadow-xl transition-all border-2 border-transparent hover:border-green-400 bg-gradient-to-br from-green-50 to-white">
+            <div className="flex items-center gap-4">
+              <div className="p-3 bg-gradient-to-br from-green-500 to-green-700 rounded-xl shadow-lg">
+                <TrendingUp className="w-7 h-7 text-white" />
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-sm text-gray-600 font-medium">Trefferquote</p>
+                  <DemoBadge label="Demo" />
+                </div>
+                <p className="text-3xl font-bold text-green-600">{shotAccuracy !== null ? `${shotAccuracy}%` : '–'}</p>
+              </div>
+            </div>
+          </Card>
+        </motion.div>
+      </motion.div>
+
       {/* Scoreboard & Goal Timeline */}
       <motion.div variants={itemVariants}>
         <ScoreboardCard matchId={matchId} teamAName={teamAName} teamBName={teamBName} />
@@ -1406,7 +1458,10 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
         </Card>
 
         <Card className="p-6 border-2 border-sky-200 shadow-lg">
-          <h3 className="font-bold text-lg mb-4">Ballbesitz-Verteilung</h3>
+          <h3 className="font-bold text-lg mb-4 flex items-center gap-2">
+            Ballbesitz-Verteilung
+            {!hasPossession && <DemoBadge label="Demo" />}
+          </h3>
           <div className="space-y-4">
             <div>
               <div className="flex justify-between mb-2">
@@ -1439,7 +1494,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
       {/* Detailed Analysis Tabs */}
       <motion.div variants={itemVariants}>
         <Tabs defaultValue="formations" className="w-full">
-          <TabsList className={`grid w-full ${showOutputVideoTab ? 'grid-cols-7' : 'grid-cols-6'} bg-gradient-to-r from-blue-100 to-orange-100 p-1 rounded-xl`}>
+          <TabsList className={`grid w-full ${showOutputVideoTab ? 'grid-cols-6' : 'grid-cols-5'} bg-gradient-to-r from-blue-100 to-orange-100 p-1 rounded-xl`}>
             <TabsTrigger value="formations" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
               <Shield className="w-4 h-4 mr-2" />
               Abwehr
@@ -1448,9 +1503,10 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
               <Play className="w-4 h-4 mr-2" />
               Angriff
             </TabsTrigger>
-            <TabsTrigger value="shots" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
+            <TabsTrigger value="shots" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md" title="Demo-Vorschau – noch nicht aus dem Video berechnet">
               <BarChart3 className="w-4 h-4 mr-2" />
               Würfe
+              <span className="ml-1.5 w-2 h-2 rounded-full bg-amber-400 shrink-0" />
             </TabsTrigger>
             <TabsTrigger value="players" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
               <Zap className="w-4 h-4 mr-2" />
@@ -1466,247 +1522,7 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
                 Output Video
               </TabsTrigger>
             )}
-            <TabsTrigger value="quality" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md">
-              <CheckCircle2 className="w-4 h-4 mr-2" />
-              Qualität
-            </TabsTrigger>
           </TabsList>
-
-          <TabsContent value="quality" className="mt-6">
-            <Card className="shadow-xl border-2 border-green-200">
-              <div className="p-8">
-                <h3 className="text-2xl font-bold mb-2 flex items-center gap-2">
-                  <CheckCircle2 className="w-6 h-6 text-green-600" />
-                  Qualitätsmetriken (Abnahmekriterien)
-                </h3>
-                <p className="text-gray-600 mb-6">Erfüllung der definierten Mindestanforderungen gemäß Abnahmekatalog</p>
-                
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {/* 3.1 Spielererkennung */}
-                  <motion.div
-                    className="p-6 rounded-xl border-2 bg-gradient-to-br from-green-50 to-white"
-                    style={{
-                      borderColor: display.playerDetectionRate >= 80 ? 'rgb(34 197 94)' : 'rgb(239 68 68)'
-                    }}
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: 0.1 }}
-                  >
-                    <div className="flex items-start justify-between mb-4">
-                      <div>
-                        <h4 className="font-bold text-lg mb-1">Spielererkennung</h4>
-                        <p className="text-sm text-gray-600">Anforderung 3.1: ≥ 80%</p>
-                      </div>
-                      {display.playerDetectionRate >= 80 ? (
-                        <CheckCircle2 className="w-8 h-8 text-green-600" />
-                      ) : (
-                        <div className="w-8 h-8 text-red-600 font-bold text-2xl">⚠</div>
-                      )}
-                    </div>
-                    <div className="mb-3">
-                      <div className="flex justify-between mb-1">
-                        <span className="text-sm font-medium">Erkennungsrate:</span>
-                        <span className="font-bold">{display.playerDetectionRate}%</span>
-                      </div>
-                      <div className="h-4 bg-gray-200 rounded-full overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${display.playerDetectionRate}%`,
-                            background: display.playerDetectionRate >= 80
-                              ? 'linear-gradient(to right, rgb(34 197 94), rgb(22 163 74))'
-                              : 'linear-gradient(to right, rgb(239 68 68), rgb(220 38 38))'
-                          }}
-                        ></div>
-                      </div>
-                    </div>
-                    <p className="text-xs text-gray-600 mt-2">
-                      Anteil der erkannten Spieler mit stabiler Bounding-Box über die gesamte Sequenz
-                    </p>
-                    <Badge className={display.playerDetectionRate >= 80 ? 'bg-green-600 mt-3' : 'bg-red-600 mt-3'}>
-                      {display.playerDetectionRate >= 80 ? '✓ Erfüllt' : '✗ Nicht erfüllt'}
-                    </Badge>
-                  </motion.div>
-
-                  {/* 3.2 Teameinteilung */}
-                  <motion.div
-                    className="p-6 rounded-xl border-2 bg-gradient-to-br from-blue-50 to-white"
-                    style={{
-                      borderColor: teamClassificationRate >= 85 ? 'rgb(34 197 94)' : 'rgb(239 68 68)'
-                    }}
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: 0.2 }}
-                  >
-                    <div className="flex items-start justify-between mb-4">
-                      <div>
-                        <h4 className="font-bold text-lg mb-1">Teameinteilung</h4>
-                        <p className="text-sm text-gray-600">Anforderung 3.2: ≥ 85%</p>
-                      </div>
-                      {teamClassificationRate >= 85 ? (
-                        <CheckCircle2 className="w-8 h-8 text-green-600" />
-                      ) : (
-                        <div className="w-8 h-8 text-red-600 font-bold text-2xl">⚠</div>
-                      )}
-                    </div>
-                    <div className="mb-3">
-                      <div className="flex justify-between mb-1">
-                        <span className="text-sm font-medium">Klassifizierungsgenauigkeit:</span>
-                        <span className="font-bold">{teamClassificationRate}%</span>
-                      </div>
-                      <div className="h-4 bg-gray-200 rounded-full overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${teamClassificationRate}%`,
-                            background: teamClassificationRate >= 85
-                              ? 'linear-gradient(to right, rgb(34 197 94), rgb(22 163 74))'
-                              : 'linear-gradient(to right, rgb(239 68 68), rgb(220 38 38))'
-                          }}
-                        ></div>
-                      </div>
-                    </div>
-                    <p className="text-xs text-gray-600 mt-2">
-                      HDBSCAN Clustering Genauigkeit bei der automatischen Teamzuordnung anhand Trikotfarben
-                    </p>
-                    <Badge className={teamClassificationRate >= 85 ? 'bg-green-600 mt-3' : 'bg-red-600 mt-3'}>
-                      {teamClassificationRate >= 85 ? '✓ Erfüllt' : '✗ Nicht erfüllt'}
-                    </Badge>
-                  </motion.div>
-
-                  {/* 3.3 Formationsklassifizierung */}
-                  <motion.div
-                    className="p-6 rounded-xl border-2 bg-gradient-to-br from-sky-50 to-white"
-                    style={{
-                      borderColor: data.qualityMetrics.formationAccuracy >= 75 ? 'rgb(34 197 94)' : 'rgb(239 68 68)'
-                    }}
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: 0.3 }}
-                  >
-                    <div className="flex items-start justify-between mb-4">
-                      <div>
-                        <h4 className="font-bold text-lg mb-1">Formationsklassifizierung</h4>
-                        <p className="text-sm text-gray-600">Anforderung 3.3: ≥ 75%</p>
-                      </div>
-                      {data.qualityMetrics.formationAccuracy >= 75 ? (
-                        <CheckCircle2 className="w-8 h-8 text-green-600" />
-                      ) : (
-                        <div className="w-8 h-8 text-red-600 font-bold text-2xl">⚠</div>
-                      )}
-                    </div>
-                    <div className="mb-3">
-                      <div className="flex justify-between mb-1">
-                        <span className="text-sm font-medium">Trefferquote:</span>
-                        <span className="font-bold">{data.qualityMetrics.formationAccuracy}%</span>
-                      </div>
-                      <div className="h-4 bg-gray-200 rounded-full overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${data.qualityMetrics.formationAccuracy}%`,
-                            background: data.qualityMetrics.formationAccuracy >= 75
-                              ? 'linear-gradient(to right, rgb(34 197 94), rgb(22 163 74))'
-                              : 'linear-gradient(to right, rgb(239 68 68), rgb(220 38 38))'
-                          }}
-                        ></div>
-                      </div>
-                    </div>
-                    <p className="text-xs text-gray-600 mt-2">
-                      Genauigkeit bei der Erkennung von Abwehrformationen (6:0, 5:1, 3:2:1) in statischen Phasen
-                    </p>
-                    <Badge className={data.qualityMetrics.formationAccuracy >= 75 ? 'bg-green-600 mt-3' : 'bg-red-600 mt-3'}>
-                      {data.qualityMetrics.formationAccuracy >= 75 ? '✓ Erfüllt' : '✗ Nicht erfüllt'}
-                    </Badge>
-                  </motion.div>
-
-                  {/* Spielfeld-Erkennung (Bonus) */}
-                  <motion.div
-                    className="p-6 rounded-xl border-2 border-orange-200 bg-gradient-to-br from-orange-50 to-white"
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: 0.4 }}
-                  >
-                    <div className="flex items-start justify-between mb-4">
-                      <div>
-                        <h4 className="font-bold text-lg mb-1">Spielfeld-Erkennung</h4>
-                        <p className="text-sm text-gray-600">Zusätzliche Metrik (Anforderung 2.1)</p>
-                      </div>
-                      <CheckCircle2 className="w-8 h-8 text-green-600" />
-                    </div>
-                    <div className="mb-3">
-                      <div className="flex justify-between mb-1">
-                        <span className="text-sm font-medium">Homography Success Rate:</span>
-                        <span className="font-bold">{fieldDetectionRate}%</span>
-                      </div>
-                      <div className="h-4 bg-gray-200 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-orange-500 to-orange-600 rounded-full"
-                          style={{ width: `${fieldDetectionRate}%` }}
-                        ></div>
-                      </div>
-                    </div>
-                    <p className="text-xs text-gray-600 mt-2">
-                      Anteil der Frames mit erfolgreicher Homographie-Projection auf das Spielfeld
-                    </p>
-                    <Badge className="bg-orange-600 mt-3">
-                      ✓ Erfolgreich
-                    </Badge>
-                  </motion.div>
-                </div>
-
-                {/* Gesamtstatus */}
-                <motion.div
-                  className="mt-8 p-6 rounded-xl border-2 bg-gradient-to-r from-green-50 to-blue-50"
-                  style={{
-                    borderColor: display.playerDetectionRate >= 80 &&
-                                 teamClassificationRate >= 85 &&
-                                 data.qualityMetrics.formationAccuracy >= 75
-                      ? 'rgb(34 197 94)'
-                      : 'rgb(234 179 8)'
-                  }}
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.6 }}
-                >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h4 className="text-xl font-bold mb-2">Gesamtbewertung</h4>
-                      <p className="text-gray-600">
-                        {display.playerDetectionRate >= 80 &&
-                         teamClassificationRate >= 85 &&
-                         data.qualityMetrics.formationAccuracy >= 75
-                          ? 'Alle Mindestanforderungen aus dem Abnahmekatalog erfüllt'
-                          : 'Einige Anforderungen unterschreiten die Mindestwerte'}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-4xl font-bold text-green-600 mb-1">
-                        {display.playerDetectionRate >= 80 &&
-                         teamClassificationRate >= 85 &&
-                         data.qualityMetrics.formationAccuracy >= 75
-                          ? '✓'
-                          : '⚠'}
-                      </div>
-                      <Badge className={
-                        display.playerDetectionRate >= 80 &&
-                        teamClassificationRate >= 85 &&
-                        data.qualityMetrics.formationAccuracy >= 75
-                          ? 'bg-green-600'
-                          : 'bg-yellow-600'
-                      }>
-                        {display.playerDetectionRate >= 80 &&
-                         teamClassificationRate >= 85 &&
-                         data.qualityMetrics.formationAccuracy >= 75
-                          ? 'Abnahmebereit'
-                          : 'Verbesserung empfohlen'}
-                      </Badge>
-                    </div>
-                  </div>
-                </motion.div>
-              </div>
-            </Card>
-          </TabsContent>
 
           <TabsContent value="formations" className="mt-6">
             <Card className="shadow-xl border-2 border-sky-200">
@@ -2256,10 +2072,21 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
           <TabsContent value="players" className="mt-6">
             <Card className="shadow-xl border-2 border-sky-200">
               <div className="p-8">
-                <h3 className="text-2xl font-bold mb-6 flex items-center gap-2">
+                <h3 className="text-2xl font-bold mb-2 flex items-center gap-2">
                   <Zap className="w-6 h-6 text-sky-600" />
                   {realStats?.player_stats.length ? 'Spieler-Tracking' : 'Top Spieler'}
+                  {!(realStats && realStats.player_stats.length > 0) && <DemoBadge />}
                 </h3>
+                {realStats && realStats.player_stats.length > 0 ? (
+                  <InfoBanner>
+                    Das System verfolgt jede Person als eigenen <strong>Track</strong>. Durch Kameraschnitte,
+                    Verdeckungen und Auswechslungen entstehen normalerweise <strong>mehr Tracks als Spieler</strong> –
+                    das ist erwartetes Verhalten und kein Fehler. Auf dem Feld stehen pro Team 7 Spieler.
+                    Unten sehen Sie die langlebigsten Tracks (sortiert nach sichtbaren Frames).
+                  </InfoBanner>
+                ) : (
+                  <p className="text-gray-600 mb-6">Beispielhafte Spielerstatistiken – zeigt, wie diese Tabelle künftig aussieht.</p>
+                )}
                 <div className="overflow-x-auto">
                   {realStats && realStats.player_stats.length > 0 ? (
                     <table className="w-full">
@@ -2841,7 +2668,14 @@ export function AnalysisResults({ data, videoName, matchId }: AnalysisResultsPro
             ) : (
               <Card className="shadow-xl border-2 border-orange-200">
                 <div className="p-8">
-                  <h3 className="text-2xl font-bold mb-6">Aktivitäts-Heatmap</h3>
+                  <h3 className="text-2xl font-bold mb-2 flex items-center gap-2">
+                    Aktivitäts-Heatmap
+                    <DemoBadge />
+                  </h3>
+                  <DemoBanner>
+                    Für dieses Match liegen noch keine berechneten Positionsdaten vor – die Heatmap zeigt
+                    <strong> Beispielwerte</strong>.
+                  </DemoBanner>
                   <div className="grid grid-cols-3 gap-6">
                     {data.heatmapData.map((zone, index) => (
                       <motion.div

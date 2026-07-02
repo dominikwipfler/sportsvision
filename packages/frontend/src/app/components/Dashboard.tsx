@@ -4,6 +4,7 @@ import { Upload, BarChart3, Calendar, Clock, Search, Filter, Video, Activity, Pe
 import { Button } from './ui/button';
 import logoImg from '../../imports/Logo.png';
 import { fetchMatches, fetchLatestScore, patchMatch, deleteMatch, MatchMeta, MatchStatus } from './api';
+import { ModelQualityDialog } from './ModelQualityDialog';
 
 
 interface DashboardProps {
@@ -395,14 +396,17 @@ export function Dashboard({ onNewUpload, onViewMatch }: DashboardProps) {
               <p className="text-gray-600">Handball Video Intelligence Platform</p>
             </div>
           </div>
-          <Button
-            onClick={onNewUpload}
-            className="bg-gradient-to-r from-blue-900 to-sky-600 hover:from-blue-800 hover:to-sky-500 shadow-lg hover:shadow-xl transition-all"
-            size="lg"
-          >
-            <Upload className="w-5 h-5 mr-2" />
-            Neues Video hochladen
-          </Button>
+          <div className="flex items-center gap-3">
+            <ModelQualityDialog />
+            <Button
+              onClick={onNewUpload}
+              className="bg-gradient-to-r from-blue-900 to-sky-600 hover:from-blue-800 hover:to-sky-500 shadow-lg hover:shadow-xl transition-all"
+              size="lg"
+            >
+              <Upload className="w-5 h-5 mr-2" />
+              Neues Video hochladen
+            </Button>
+          </div>
         </div>
       </motion.div>
 

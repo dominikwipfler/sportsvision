@@ -64,7 +64,6 @@ function Invoke-Dev {
     Write-Host "Starting WELS platform..."
     Write-Host "  Backend  -> http://localhost:8000"
     Write-Host "  Frontend -> http://localhost:3000"
-    Write-Host "  Docs     -> http://localhost:8080"
     Write-Host "  Press Ctrl+C to stop all services"
 
     $backendJob = Start-Process -FilePath "uv" `
@@ -77,19 +76,12 @@ function Invoke-Dev {
         -WorkingDirectory "packages\\frontend" `
         -PassThru -NoNewWindow
 
-    Push-Location packages\backend
-    $docsJob = Start-Process -FilePath "uv" `
-        -ArgumentList "run", "mkdocs", "serve", "-f", "..\..\mkdocs.yml", "-a", "localhost:8080" `
-        -PassThru -NoNewWindow
-    Pop-Location
-
     try {
-        Wait-Process -Id $backendJob.Id, $frontendJob.Id, $docsJob.Id
+        Wait-Process -Id $backendJob.Id, $frontendJob.Id
     }
     finally {
         Stop-Process -Id $backendJob.Id -ErrorAction SilentlyContinue
         Stop-Process -Id $frontendJob.Id -ErrorAction SilentlyContinue
-        Stop-Process -Id $docsJob.Id  -ErrorAction SilentlyContinue
     }
 }
 
@@ -179,20 +171,6 @@ function Invoke-TestIntegration {
     finally { Pop-Location }
 }
 
-# ── Docs ──────────────────────────────────────────────────────────────────────
-
-function Invoke-Docs {
-    Push-Location packages\backend
-    try { uv run mkdocs serve -f ../../mkdocs.yml -a localhost:8080 }
-    finally { Pop-Location }
-}
-
-function Invoke-DocsBuild {
-    Push-Location packages\backend
-    try { uv run mkdocs build -f ../../mkdocs.yml }
-    finally { Pop-Location }
-}
-
 # ── Clean ─────────────────────────────────────────────────────────────────────
 
 function Invoke-Clean {
@@ -222,7 +200,7 @@ Setup:
   setup-hooks         Install pre-commit hooks
 
 Development:
-  dev                 Start all services (backend + frontend + docs)
+  dev                 Start all services (backend + frontend)
   run-backend         Start backend only  (http://localhost:8000)
   run-frontend        Start frontend only (http://localhost:3000, Vite)
   build-frontend      Production build of the React frontend
@@ -240,10 +218,6 @@ Tests:
   test                Run all tests (backend)
   test-backend        Run backend tests
   test-integration    Run backend integration tests
-
-Docs:
-  docs                Live-reload docs server (http://localhost:8080)
-  docs-build          Build static docs site
 
 Misc:
   clean               Remove .venv, uv.lock, node_modules, dist
@@ -274,8 +248,6 @@ switch ($Target) {
     "test"               { Invoke-Test }
     "test-backend"       { Invoke-TestBackend }
     "test-integration"   { Invoke-TestIntegration }
-    "docs"               { Invoke-Docs }
-    "docs-build"         { Invoke-DocsBuild }
     "clean"              { Invoke-Clean }
     "help"               { Show-Help }
     default {
