@@ -1,8 +1,6 @@
 #!/bin/bash
 set -e
 
-# CRLF→LF enforced — do not convert to Windows line endings
-
 PYTHON=/app/packages/backend/.venv/bin/python
 
 if [ -f /app/credentials/token.json ]; then
