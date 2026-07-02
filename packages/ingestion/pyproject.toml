@@ -7,8 +7,10 @@ dependencies = [
     "duckdb>=1.2",
     "lapx[cv]>=0.9.4",
     "numpy>=1.26",
+    "nvidia-ml-py>=12.535",
     "opencv-python>=4.9",
     "pandas>=2.0",
+    "psutil>=5.9",
     "pydantic-settings>=2.0",
     "scikit-learn>=1.4",
 ]

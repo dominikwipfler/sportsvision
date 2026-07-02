@@ -20,10 +20,12 @@ ported) are silently skipped — the pipeline degrades gracefully rather than cr
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 from pathlib import Path
 
 import cv2
+import duckdb
 import numpy as np
 
 from ingestion import goal_detector as _goal_detector_mod
@@ -45,6 +47,7 @@ from ingestion.pipeline.role_filter import RoleLimits, filter_by_role
 from ingestion.pipeline.team import TeamClassifier
 from ingestion.storage.schema import connect
 from ingestion.storage.writer import FrameWriter
+from ingestion.telemetry import SubstepAccumulator, TelemetryRecorder
 from ingestion.types import BallState, Detection, FrameState, PlayerState
 from ingestion.video import iter_frames, iter_sampled_frames
 from ingestion.visualization.annotator import FrameAnnotator
@@ -145,6 +148,10 @@ class IngestionOrchestrator:
             max_field_players=settings.max_field_players,
         )
 
+        # Replaced with a live accumulator at the start of run(); the disabled
+        # default keeps _process_frame free of None checks.
+        self._frame_acc = SubstepAccumulator(None, 1)
+
     def run(
         self,
         video_path: Path,
@@ -166,22 +173,62 @@ class IngestionOrchestrator:
         if existing:
             raise ValueError(f"match_id '{match_id}' already exists in the database")
 
+        telemetry = TelemetryRecorder(
+            "ingestion",
+            match_id,
+            enabled=settings.telemetry_enabled,
+            sample_interval_s=settings.telemetry_sample_interval_s,
+            device=settings.device,
+            settings_json=json.dumps(
+                {
+                    "detection_imgsz": settings.detection_imgsz,
+                    "ball_imgsz": settings.ball_imgsz,
+                    "half": settings.half,
+                    "frame_stride": settings.frame_stride,
+                    "team_warmup_frames": settings.team_warmup_frames,
+                }
+            ),
+        )
+        telemetry.start_sampling()
+        self._frame_acc = telemetry.frame_accumulator(settings.telemetry_frame_window)
+        status = "completed"
+        try:
+            self._run_pipeline(conn, telemetry, video_path, match_id, output_video_path)
+        except BaseException:
+            status = "failed"
+            raise
+        finally:
+            self._frame_acc = SubstepAccumulator(None, 1)
+            telemetry.finish(conn, status)
+            telemetry.log_summary()
+
+    def _run_pipeline(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        telemetry: TelemetryRecorder,
+        video_path: Path,
+        match_id: str,
+        output_video_path: Path | None,
+    ) -> None:
+        settings = self._settings
         warmup_limit = settings.team_warmup_frames
 
-        if self._person_detector is not None and self._team is not None:
-            logger.info(
-                "Phase 1: team classifier warm-up (%d frames, evenly sampled)", warmup_limit
-            )
-            try:
-                for vf in iter_sampled_frames(video_path, warmup_limit):
-                    players_raw = self._person_detector.detect(vf.frame)
-                    self._team.collect_players(vf.frame, [det.bbox for det in players_raw])
-                self._team.fit()
-                logger.info("Team classifier fitted")
-            except NotImplementedError:
-                logger.warning("Team warmup skipped: stage not yet ported")
-        else:
-            logger.info("Phase 1: skipped (person detector or team classifier unavailable)")
+        with telemetry.step("phase1_team_warmup") as step:
+            step.add(warmup_frames=warmup_limit)
+            if self._person_detector is not None and self._team is not None:
+                logger.info(
+                    "Phase 1: team classifier warm-up (%d frames, evenly sampled)", warmup_limit
+                )
+                try:
+                    for vf in iter_sampled_frames(video_path, warmup_limit):
+                        players_raw = self._person_detector.detect(vf.frame)
+                        self._team.collect_players(vf.frame, [det.bbox for det in players_raw])
+                    self._team.fit()
+                    logger.info("Team classifier fitted")
+                except NotImplementedError:
+                    logger.warning("Team warmup skipped: stage not yet ported")
+            else:
+                logger.info("Phase 1: skipped (person detector or team classifier unavailable)")
 
         meta = next(iter_frames(video_path))
         conn.execute(
@@ -217,75 +264,94 @@ class IngestionOrchestrator:
         _scoreboard_mod.reset_roi_cache()
         scoreboard_interval_sec = 1.0
         next_scoreboard_ts = 0.0
-        with FrameWriter(conn, match_id) as writer:
+        with telemetry.step("phase2_main_loop") as step, FrameWriter(conn, match_id) as writer:
+            n_frames = 0
             for vf in iter_frames(video_path, stride=stride):
                 frame_state = self._process_frame(vf.frame, vf.frame_id, vf.timestamp_s)
-                writer.write(frame_state)
+                with self._frame_acc.measure("db_write"):
+                    writer.write(frame_state)
                 if video_writer is not None and annotator is not None:
-                    video_writer.write(annotator.annotate(vf.frame, frame_state))
+                    with self._frame_acc.measure("video_annotation"):
+                        video_writer.write(annotator.annotate(vf.frame, frame_state))
 
                 if _scoreboard_mod.AVAILABLE and vf.timestamp_s >= next_scoreboard_ts:
                     next_scoreboard_ts = vf.timestamp_s + scoreboard_interval_sec
-                    reading = _scoreboard_mod.extract_scoreboard(
-                        vf.frame, vf.frame_id, vf.timestamp_s
-                    )
-                    conn.execute(
-                        """
-                        INSERT OR REPLACE INTO scoreboard_readings
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                        [
-                            match_id,
-                            reading.frame_number,
-                            reading.timestamp_sec,
-                            reading.game_time,
-                            reading.score_home,
-                            reading.score_away,
-                        ],
-                    )
+                    with self._frame_acc.measure("scoreboard_ocr"):
+                        reading = _scoreboard_mod.extract_scoreboard(
+                            vf.frame, vf.frame_id, vf.timestamp_s
+                        )
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO scoreboard_readings
+                            VALUES (?, ?, ?, ?, ?, ?)
+                            """,
+                            [
+                                match_id,
+                                reading.frame_number,
+                                reading.timestamp_sec,
+                                reading.game_time,
+                                reading.score_home,
+                                reading.score_away,
+                            ],
+                        )
 
+                self._frame_acc.tick(vf.frame_id)
+                n_frames += 1
                 if vf.frame_id % 100 == 0:
                     logger.info("  frame %d / %d", vf.frame_id, vf.total_frames)
+            self._frame_acc.close()
+            step.add(frames=n_frames)
 
         if video_writer is not None:
             video_writer.release()
             assert output_video_path is not None
             _ensure_h264(output_video_path)
 
-        logger.info("Phase 3a: ghost track cleanup")
-        n_reassigned, n_dropped = _postproc.filter_ghosts(
-            conn,
-            match_id,
-            ghost_threshold=settings.ghost_threshold,
-            max_reassign_dist=settings.max_reassign_dist,
-        )
-        logger.info("  %d reassigned, %d dropped", n_reassigned, n_dropped)
-
-        if settings.id_switch_max_gap > 0:
-            logger.info("Phase 3b: ID switch detection and merging")
-            switches = _postproc.detect_id_switches(
+        with telemetry.step("phase3a_ghost_cleanup") as step:
+            logger.info("Phase 3a: ghost track cleanup")
+            n_reassigned, n_dropped = _postproc.filter_ghosts(
                 conn,
                 match_id,
-                max_gap=settings.id_switch_max_gap,
-                max_dist=settings.id_switch_max_dist,
+                ghost_threshold=settings.ghost_threshold,
+                max_reassign_dist=settings.max_reassign_dist,
             )
-            if switches:
-                n_merged = _postproc.merge_id_switches(conn, match_id, switches)
-                logger.info("  %d ID switch(es) merged", n_merged)
-            else:
-                logger.info("  no ID switches detected")
+            logger.info("  %d reassigned, %d dropped", n_reassigned, n_dropped)
+            step.add(reassigned=n_reassigned, dropped=n_dropped)
 
-        logger.info("Phase 3c: track interpolation")
-        n_interpolated = _postproc.interpolate_tracks(conn, match_id)
-        logger.info("  %d rows inserted", n_interpolated)
+        if settings.id_switch_max_gap > 0:
+            with telemetry.step("phase3b_id_switch_merge") as step:
+                logger.info("Phase 3b: ID switch detection and merging")
+                switches = _postproc.detect_id_switches(
+                    conn,
+                    match_id,
+                    max_gap=settings.id_switch_max_gap,
+                    max_dist=settings.id_switch_max_dist,
+                )
+                if switches:
+                    n_merged = _postproc.merge_id_switches(conn, match_id, switches)
+                    logger.info("  %d ID switch(es) merged", n_merged)
+                    step.add(merged=n_merged)
+                else:
+                    logger.info("  no ID switches detected")
+                    step.add(merged=0)
+
+        with telemetry.step("phase3c_interpolation") as step:
+            logger.info("Phase 3c: track interpolation")
+            n_interpolated = _postproc.interpolate_tracks(conn, match_id)
+            logger.info("  %d rows inserted", n_interpolated)
+            step.add(rows_inserted=n_interpolated)
 
         logger.info("Phase 4: post-processing (velocities + ball carrier)")
-        _compute_velocities(conn, match_id, meta.fps)
-        _mark_ball_carrier(conn, match_id)
+        with telemetry.step("phase4_velocities"):
+            _compute_velocities(conn, match_id, meta.fps)
+        with telemetry.step("phase4_ball_carrier"):
+            _mark_ball_carrier(conn, match_id)
 
-        goals = _goal_detector_mod.detect_goals(conn, match_id)
-        _goal_detector_mod.save_goals(conn, goals)
-        logger.info("Goals detected: %d", len(goals))
+        with telemetry.step("phase4_goal_detection") as step:
+            goals = _goal_detector_mod.detect_goals(conn, match_id)
+            _goal_detector_mod.save_goals(conn, goals)
+            logger.info("Goals detected: %d", len(goals))
+            step.add(goals=len(goals))
         conn.commit()
 
         logger.info("Ingestion complete: %s", match_id)
@@ -295,7 +361,7 @@ class IngestionOrchestrator:
 
         # --- Per-frame court mapping via PoseDetector ---
         if not self._court_is_static and self._pose_detector is not None:
-            with contextlib.suppress(NotImplementedError):
+            with self._frame_acc.measure("court_mapping"), contextlib.suppress(NotImplementedError):
                 keypoints = self._pose_detector.detect(frame)
                 valid_count = sum(1 for p in keypoints if p is not None)
                 if valid_count >= self._min_court_keypoints:
@@ -305,50 +371,58 @@ class IngestionOrchestrator:
 
         players_raw: list[Detection] = []
         if self._person_detector is not None:
-            with contextlib.suppress(NotImplementedError):
-                players_raw = self._person_detector.detect(frame)
-            players_raw = filter_by_role(players_raw, self._role_limits)
+            with self._frame_acc.measure("person_detection"):
+                with contextlib.suppress(NotImplementedError):
+                    players_raw = self._person_detector.detect(frame)
+                players_raw = filter_by_role(players_raw, self._role_limits)
 
         ball_raw: Detection | None = None
         if self._ball_detector is not None:
-            with contextlib.suppress(NotImplementedError):
+            with (
+                self._frame_acc.measure("ball_detection"),
+                contextlib.suppress(NotImplementedError),
+            ):
                 ball_raw = self._ball_detector.detect(frame)
 
         # Classify all players of the frame in one call — the full-frame
         # preprocessing inside the classifier runs once, not once per player.
         teams: list[str] = [det.class_name for det in players_raw]  # fallback: YOLO class label
         if self._team is not None and self._team.is_fitted and players_raw:
-            with contextlib.suppress(NotImplementedError):
+            with (
+                self._frame_acc.measure("team_classification"),
+                contextlib.suppress(NotImplementedError),
+            ):
                 teams = self._team.classify_players(frame, [det.bbox for det in players_raw])
 
-        players: list[PlayerState] = []
-        for det, team in zip(players_raw, teams, strict=True):
-            court_pos: tuple[float, float] | None = None
-            if self._court is not None:
-                with contextlib.suppress(NotImplementedError):
-                    court_pos = self._court.transform(det.bbox.foot)
+        with self._frame_acc.measure("court_transform"):
+            players: list[PlayerState] = []
+            for det, team in zip(players_raw, teams, strict=True):
+                court_pos: tuple[float, float] | None = None
+                if self._court is not None:
+                    with contextlib.suppress(NotImplementedError):
+                        court_pos = self._court.transform(det.bbox.foot)
 
-            players.append(
-                PlayerState(
-                    track_id=det.track_id,
-                    bbox=det.bbox,
-                    confidence=det.confidence,
-                    team=team,
-                    court_pos=court_pos,
+                players.append(
+                    PlayerState(
+                        track_id=det.track_id,
+                        bbox=det.bbox,
+                        confidence=det.confidence,
+                        team=team,
+                        court_pos=court_pos,
+                    )
                 )
-            )
 
-        ball: BallState | None = None
-        if ball_raw is not None:
-            ball_court_pos: tuple[float, float] | None = None
-            if self._court is not None:
-                with contextlib.suppress(NotImplementedError):
-                    ball_court_pos = self._court.transform(ball_raw.bbox.center)
-            ball = BallState(
-                bbox=ball_raw.bbox,
-                confidence=ball_raw.confidence,
-                court_pos=ball_court_pos,
-            )
+            ball: BallState | None = None
+            if ball_raw is not None:
+                ball_court_pos: tuple[float, float] | None = None
+                if self._court is not None:
+                    with contextlib.suppress(NotImplementedError):
+                        ball_court_pos = self._court.transform(ball_raw.bbox.center)
+                ball = BallState(
+                    bbox=ball_raw.bbox,
+                    confidence=ball_raw.confidence,
+                    court_pos=ball_court_pos,
+                )
 
         return FrameState(
             frame_id=frame_id,

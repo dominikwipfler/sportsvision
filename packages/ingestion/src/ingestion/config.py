@@ -75,5 +75,13 @@ class IngestionSettings(BaseSettings):
     id_switch_max_gap: int = 8
     id_switch_max_dist: float = 100.0
 
+    # Run telemetry — per-step timings, per-frame substep windows and CPU/GPU
+    # resource samples written to DuckDB (telemetry_runs, run_steps,
+    # frame_timings, resource_samples) for post-hoc bottleneck analysis.
+    telemetry_enabled: bool = True
+    telemetry_sample_interval_s: float = 1.0
+    # Substep timings are aggregated over windows of this many processed frames.
+    telemetry_frame_window: int = 100
+
 
 settings = IngestionSettings()

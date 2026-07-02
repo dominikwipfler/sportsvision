@@ -33,5 +33,11 @@ class MLSettings(BaseSettings):
     # device with "cuda" or "cpu".
     device: str = "auto"
 
+    # Run telemetry — per-step timings and CPU/GPU resource samples written to
+    # DuckDB (telemetry_runs, run_steps, resource_samples) for post-hoc
+    # bottleneck analysis.
+    telemetry_enabled: bool = True
+    telemetry_sample_interval_s: float = 1.0
+
 
 settings = MLSettings()

@@ -46,6 +46,11 @@ def main(argv: list[str] | None = None) -> None:
         help="PyTorch device for action predictor (e.g. 'cpu', 'cuda'). Overrides WELS_DEVICE.",
     )
     parser.add_argument(
+        "--no-telemetry",
+        action="store_true",
+        help="Disable run telemetry (step timings + CPU/GPU samples written to DuckDB).",
+    )
+    parser.add_argument(
         "--verbose",
         "-v",
         action="store_true",
@@ -68,6 +73,8 @@ def main(argv: list[str] | None = None) -> None:
         settings = settings.model_copy(update={"duckdb_path": args.db})
     if args.device is not None:
         settings = settings.model_copy(update={"device": args.device})
+    if args.no_telemetry:
+        settings = settings.model_copy(update={"telemetry_enabled": False})
 
     # Resolve checkpoint: CLI flag → settings default
     checkpoint = args.checkpoint

@@ -40,7 +40,9 @@ from ml.analysis import plays as play_detector
 from ml.analysis.possession import PossessionPhase, detect_phases
 from ml.analysis.team_phases import detect_team_phases
 from ml.config import MLSettings
+from ml.device import resolve_device
 from ml.storage.schema import connect
+from ml.telemetry import TelemetryRecorder
 
 _FORMATION_ENCODER_CHECKPOINT = "formation_encoder.pt"
 
@@ -109,34 +111,74 @@ class MatchScorer:
             raise ValueError(f"Match '{match_id}' not found in database. Run wels-ingest first.")
         fps = float(row[0])
 
+        telemetry = TelemetryRecorder(
+            "ml",
+            match_id,
+            enabled=self._settings.telemetry_enabled,
+            sample_interval_s=self._settings.telemetry_sample_interval_s,
+            device=str(resolve_device(self._settings.device)),
+            settings_json=json.dumps(
+                {
+                    "checkpoint": str(self._checkpoint) if self._checkpoint else None,
+                    "window_size": self._settings.window_size,
+                    "k_neighbors": self._settings.k_neighbors,
+                }
+            ),
+        )
+        telemetry.start_sampling()
+        status = "completed"
+        try:
+            self._score_steps(conn, telemetry, match_id, fps)
+        except BaseException:
+            status = "failed"
+            raise
+        finally:
+            telemetry.finish(conn, status)
+            telemetry.log_summary()
+            conn.close()
+
+    def _score_steps(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        telemetry: TelemetryRecorder,
+        match_id: str,
+        fps: float,
+    ) -> None:
         # Clear any existing scoring results for this match (allow re-scoring)
-        _clear_match(conn, match_id)
+        with telemetry.step("clear_previous_results"):
+            _clear_match(conn, match_id)
 
         logger.info("Scoring match: %s", match_id)
 
-        if self._predictor is not None:
-            logger.info("Step 1/5: action predictions")
-            _score_actions(conn, match_id, self._predictor, self._settings)
-        else:
-            logger.info("Step 1/5: action predictions — skipped (no checkpoint)")
+        with telemetry.step("step1_action_predictions") as step:
+            if self._predictor is not None:
+                logger.info("Step 1/5: action predictions")
+                _score_actions(conn, match_id, self._predictor, self._settings)
+            else:
+                logger.info("Step 1/5: action predictions — skipped (no checkpoint)")
+                step.add(skipped="no checkpoint")
 
-        logger.info("Step 2/5: formation classification")
-        _classify_formations(conn, match_id, self._formation_clf)
+        with telemetry.step("step2_formations"):
+            logger.info("Step 2/5: formation classification")
+            _classify_formations(conn, match_id, self._formation_clf)
 
-        logger.info("Step 2b/5: formation scene aggregation")
-        _aggregate_formation_scenes(conn, match_id, fps)
+        with telemetry.step("step2b_scene_aggregation"):
+            logger.info("Step 2b/5: formation scene aggregation")
+            _aggregate_formation_scenes(conn, match_id, fps)
 
-        logger.info("Step 3/5: possession phases")
-        _detect_possession(conn, match_id, fps, self._settings)
+        with telemetry.step("step3_possession_phases"):
+            logger.info("Step 3/5: possession phases")
+            _detect_possession(conn, match_id, fps, self._settings)
 
-        logger.info("Step 4/5: play detection")
-        detect_play_events(conn, match_id, fps)
+        with telemetry.step("step4_play_detection"):
+            logger.info("Step 4/5: play detection")
+            detect_play_events(conn, match_id, fps)
 
-        logger.info("Step 5/5: team phases")
-        _detect_team_phases(conn, match_id, fps)
+        with telemetry.step("step5_team_phases"):
+            logger.info("Step 5/5: team phases")
+            _detect_team_phases(conn, match_id, fps)
 
         conn.commit()
-        conn.close()
         logger.info("Scoring complete: %s", match_id)
 
 

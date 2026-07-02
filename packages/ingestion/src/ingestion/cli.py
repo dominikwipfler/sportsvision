@@ -71,6 +71,11 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="Process every Nth frame (stride=2 → half the frames, ~2x faster). Default: 1 (all frames).",
     )
+    p.add_argument(
+        "--no-telemetry",
+        action="store_true",
+        help="Disable run telemetry (step timings + CPU/GPU samples written to DuckDB).",
+    )
     p.add_argument("--verbose", "-v", action="store_true")
     return p
 
@@ -104,6 +109,8 @@ def main(argv: list[str] | None = None) -> None:
         overrides["half"] = False
     if args.stride:
         overrides["frame_stride"] = args.stride
+    if args.no_telemetry:
+        overrides["telemetry_enabled"] = False
 
     # device resolution ("auto"/"cuda"/"cpu" → concrete) happens inside the
     # orchestrator, so both the CLI flag and WELS_DEVICE are honoured uniformly.

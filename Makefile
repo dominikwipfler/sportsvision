@@ -4,7 +4,7 @@
        typecheck typecheck-backend typecheck-frontend \
        format format-backend \
        test test-backend test-integration test-pipeline \
-       explore-db \
+       notebook explore-db \
        auth \
        stop clean
 
@@ -124,6 +124,11 @@ test-integration:
 
 test-pipeline:
 	cd packages/ingestion && uv run pytest -m pipeline --tb=short -v
+
+## Open the pipeline telemetry EDA notebook (step timings + CPU/GPU bottlenecks).
+notebook:
+	cd packages/ingestion && uv run --with jupyterlab --with matplotlib \
+		jupyter lab ../../notebooks/pipeline_telemetry_eda.ipynb
 
 explore-db:
 	@if ! command -v duckdb >/dev/null 2>&1; then \
