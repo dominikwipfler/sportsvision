@@ -158,12 +158,17 @@ def interpolate_tracks(conn: object, match_id: str) -> int:
 
     assert isinstance(conn, _duckdb.DuckDBPyConnection)
 
-    valid_frame_ids: list[int] = sorted(
-        conn.execute("SELECT frame_id FROM frames WHERE match_id = ?", [match_id])
+    # Sorted array of frame_ids that actually exist — interpolation only fills
+    # these, so the result stays correct when the pipeline ran with stride > 1.
+    valid_frames: np.ndarray = (  # type: ignore[type-arg]
+        conn.execute(
+            "SELECT frame_id FROM frames WHERE match_id = ? ORDER BY frame_id",
+            [match_id],
+        )
         .df()["frame_id"]
-        .tolist()
+        .to_numpy()
     )
-    if not valid_frame_ids:
+    if valid_frames.size == 0:
         return 0
 
     df: pd.DataFrame = conn.execute(
@@ -181,76 +186,104 @@ def interpolate_tracks(conn: object, match_id: str) -> int:
     if df.empty:
         return 0
 
-    new_rows: list[tuple[Any, ...]] = []
+    num_cols = [
+        "pixel_foot_x",
+        "pixel_foot_y",
+        "bbox_x1",
+        "bbox_y1",
+        "bbox_x2",
+        "bbox_y2",
+        "confidence",
+    ]
 
+    filled: list[pd.DataFrame] = []
     for track_id, group in df.groupby("track_id"):
         first_f = int(group["frame_id"].min())
         last_f = int(group["frame_id"].max())
 
-        target_frames = [f for f in valid_frame_ids if first_f <= f <= last_f]
-        present_frames = set(group["frame_id"].values)
-        missing = [f for f in target_frames if f not in present_frames]
-        if not missing:
+        # Slice the sorted valid frames to this track's lifespan in O(log F)
+        # instead of scanning all frame_ids for every track.
+        lo = int(np.searchsorted(valid_frames, first_f, side="left"))
+        hi = int(np.searchsorted(valid_frames, last_f, side="right"))
+        target_frames = valid_frames[lo:hi]
+
+        present = group["frame_id"].to_numpy()
+        missing_mask = ~np.isin(target_frames, present)
+        if not missing_mask.any():
             continue
 
         g = group.set_index("frame_id").reindex(target_frames)
-        g["track_id"] = track_id
         g["team"] = g["team"].ffill()
         g["on_court"] = g["on_court"].ffill().astype(bool)
+        g[num_cols] = g[num_cols].interpolate(method="linear")
+        if g["court_x"].notna().any():
+            g[["court_x", "court_y"]] = g[["court_x", "court_y"]].interpolate(method="linear")
 
-        num_cols = [
+        # Keep only the frames that were actually missing.
+        g = g.loc[target_frames[missing_mask]]
+        g["track_id"] = int(track_id)
+        filled.append(g.reset_index())
+
+    if not filled:
+        logger.info("  interpolation: 0 rows inserted")
+        return 0
+
+    out = pd.concat(filled, ignore_index=True)
+    out["match_id"] = match_id
+    out["velocity_x"] = 0.0  # recomputed in Phase 4
+    out["velocity_y"] = 0.0  # recomputed in Phase 4
+    out["has_ball"] = False  # recomputed in Phase 4
+    out[["bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2"]] = (
+        out[["bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2"]].round().astype("int64")
+    )
+    out["frame_id"] = out["frame_id"].astype("int64")
+    out["team"] = out["team"].astype(str)
+
+    insert_df = out[
+        [
+            "match_id",
+            "frame_id",
+            "track_id",
+            "team",
+            "court_x",
+            "court_y",
             "pixel_foot_x",
             "pixel_foot_y",
+            "velocity_x",
+            "velocity_y",
+            "confidence",
+            "on_court",
+            "has_ball",
             "bbox_x1",
             "bbox_y1",
             "bbox_x2",
             "bbox_y2",
-            "confidence",
         ]
-        g[num_cols] = g[num_cols].interpolate(method="linear")
+    ]
 
-        if g["court_x"].notna().any():
-            g[["court_x", "court_y"]] = g[["court_x", "court_y"]].interpolate(method="linear")
-
-        missing_rows = g.loc[missing]
-        for frame_id, row in missing_rows.iterrows():
-            new_rows.append(
-                (
-                    match_id,
-                    int(frame_id),
-                    int(track_id),
-                    str(row["team"]),
-                    float(row["court_x"]) if pd.notna(row["court_x"]) else None,
-                    float(row["court_y"]) if pd.notna(row["court_y"]) else None,
-                    float(row["pixel_foot_x"]),
-                    float(row["pixel_foot_y"]),
-                    0.0,  # velocity_x — recomputed in Phase 4
-                    0.0,  # velocity_y — recomputed in Phase 4
-                    float(row["confidence"]),
-                    bool(row["on_court"]),
-                    False,  # has_ball — recomputed in Phase 4
-                    round(float(row["bbox_x1"])),
-                    round(float(row["bbox_y1"])),
-                    round(float(row["bbox_x2"])),
-                    round(float(row["bbox_y2"])),
-                )
-            )
-
-    if new_rows:
-        conn.executemany(
+    # Single columnar append — orders of magnitude faster than row-by-row
+    # executemany on DuckDB. NaN in court_x/court_y is stored as NULL.
+    conn.register("_interp_rows", insert_df)
+    try:
+        conn.execute(
             """
             INSERT INTO players
             (match_id, frame_id, track_id, team, court_x, court_y,
              pixel_foot_x, pixel_foot_y, velocity_x, velocity_y,
              confidence, on_court, has_ball,
              bbox_x1, bbox_y1, bbox_x2, bbox_y2)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            new_rows,
+            SELECT match_id, frame_id, track_id, team, court_x, court_y,
+                   pixel_foot_x, pixel_foot_y, velocity_x, velocity_y,
+                   confidence, on_court, has_ball,
+                   bbox_x1, bbox_y1, bbox_x2, bbox_y2
+            FROM _interp_rows
+            """
         )
+    finally:
+        conn.unregister("_interp_rows")
 
-    logger.info("  interpolation: %d rows inserted", len(new_rows))
-    return len(new_rows)
+    logger.info("  interpolation: %d rows inserted", len(insert_df))
+    return len(insert_df)
 
 
 def detect_id_switches(
